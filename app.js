@@ -1,4 +1,4 @@
-/* Habits Tracker V1.6 - bug-fix development build
+/* Habit Tracker V1.6 - bug-fix development build
    Local-first implementation. All behaviour is persisted in localStorage.
    The data model mirrors the planned API/database boundary for later cloud wiring.
 */
@@ -57,7 +57,11 @@ const ICON_PATHS={
  auto:'<path d="M20 11A8 8 0 1 0 19 15"/><path d="M20 5v6h-6"/>',
  todo:'<rect x="5" y="4.5" width="14" height="17" rx="2"/><path d="M9 4.5V3h6v1.5"/><path d="M9 13l2 2 4-4.5"/>',
  more:'<circle cx="5.5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="18.5" cy="12" r="1.6" fill="currentColor"/>',
- trash:'<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/>'
+ trash:'<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><line x1="10" y1="11" x2="10" y2="17"/><line x1="14" y1="11" x2="14" y2="17"/>',
+ cog:'<path d="M19.68 10.16 L22.10 10.56 L22.10 13.44 L19.68 13.84 L18.74 16.13 L20.16 18.12 L18.12 20.16 L16.13 18.74 L13.84 19.68 L13.44 22.10 L10.56 22.10 L10.16 19.68 L7.87 18.74 L5.88 20.16 L3.84 18.12 L5.26 16.13 L4.32 13.84 L1.90 13.44 L1.90 10.56 L4.32 10.16 L5.26 7.87 L3.84 5.88 L5.88 3.84 L7.87 5.26 L10.16 4.32 L10.56 1.90 L13.44 1.90 L13.84 4.32 L16.13 5.26 L18.12 3.84 L20.16 5.88 L18.74 7.87 Z"/><circle cx="12" cy="12" r="3.2"/>',
+ info:'<circle cx="12" cy="12" r="9.5"/><line x1="12" y1="11" x2="12" y2="16.5"/><circle cx="12" cy="7.6" r="0.6" fill="currentColor"/>',
+ open:'<path d="M7 17L17 7"/><path d="M9 7h8v8"/>',
+ chev:'<path d="M7 10l5 5 5-5"/>'
 };
 const ICONS={dumbbell:'Exercise',heart:'Social',book:'Reading',edit:'Writing',briefcase:'Work',flame:'Energy',sun:'Morning',moon:'Evening',star:'Favourite',target:'Goal',leaf:'Nature',coffee:'Coffee',music:'Music',palette:'Creativity',users:'People',home:'Home',droplet:'Health',phone:'Calls',trophy:'Achievement',flag:'General'};
 const DEFAULT_ICON='flag';
@@ -385,7 +389,7 @@ async function httpSync(url,key,action,payload={}){
   throw syncErr('network',e&&e.name==='AbortError'?'The sync server took too long to answer.':(navigator.onLine===false?"You're offline.":"Couldn't reach the sync server."));
  }finally{clearTimeout(timer)}
  let j=null;try{j=JSON.parse(await res.text())}catch{}
- if(!j||typeof j!=='object')throw syncErr('bad-response',"That address didn't answer like a Habits Tracker backend.");
+ if(!j||typeof j!=='object')throw syncErr('bad-response',"That address didn't answer like a Habit Tracker backend.");
  if(!j.ok)throw syncErr(j.code||'server',j.code==='unauthorized'?"That sync key doesn't match this backend.":(j.error||'Sync failed.'));
  return j;
 }
@@ -627,7 +631,13 @@ function periodBounds(range,anchor=todayKey()){
  else if(range==='last7'){s=addDays(anchor,-6);e=anchor}
  else if(range==='last28'){s=addDays(anchor,-27);e=anchor}
  else if(range==='last365'){s=addDays(anchor,-364);e=anchor}
- else if(range==='overall'){const starts=state.schedules.filter(x=>x.active!==false&&x.start).map(x=>x.start);const first=starts.sort()[0];s=first||anchor;e=anchor}
+ else if(range==='overall'){
+  // "Overall" means all of your history: from the earliest active schedule start or the earliest
+  // recorded completion, whichever is older (so completions logged before a schedule's start date,
+  // or under a schedule that's since been removed, still count - matching lifetime XP).
+  let first=null;for(const x of state.schedules)if(x.active!==false&&x.start&&(!first||x.start<first))first=x.start;
+  for(const c of state.completions)if(c.date&&(!first||c.date<first))first=c.date;
+  s=first&&first<anchor?first:anchor;e=anchor}
  return {start:s,end:e};
 }
 function csIn(start,end){return state.completions.filter(c=>c.date>=start&&c.date<=end)}
@@ -885,6 +895,13 @@ function habitStreak(hid){
  const r=passMemo('hs:'+hid,()=>habitStreakCompute(hid));
  return {current:r.current,longest:r.longest};
 }
+// Same memoised result plus `recent`: whether each of the habit's last (up to) 14 due occurrences was
+// fully done, oldest first. Exempt dates and today-while-still-pending are skipped, exactly as the
+// streak itself skips them. Used for the dot row on the Dashboard's streak cards.
+function habitStreakDetail(hid){
+ const r=passMemo('hs:'+hid,()=>habitStreakCompute(hid));
+ return {current:r.current,longest:r.longest,recent:(r.recent||[]).slice()};
+}
 function habitStreakCompute(hid){
  // Days the habit isn't scheduled on never appear in `os` at all (occurrences() only returns rows
  // for dates a schedule applies to), so those already never break the streak. On top of that, a
@@ -910,7 +927,13 @@ function habitStreakCompute(hid){
   else if(isStreakExempt(h,o.date))continue;
   else if(o.date!==todayKey())break;
  }
- return {current,longest};
+ const recent=[];
+ for(let i=os.length-1;i>=0&&recent.length<14;i--){
+  const o=os[i],done=!!(o.completion&&Number(o.completion.ratio)>=1);
+  if(!done&&(o.date===today||isStreakExempt(h,o.date)))continue;
+  recent.push(done);
+ }
+ return {current,longest,recent:recent.reverse()};
 }
 function eligibleForStreak(def,k){if(isHoliday(k))return false;const dow=parseDate(k).getDay();if(!(def.includedDays||[0,1,2,3,4,5,6]).includes(dow))return false;if((def.excludedDates||[]).includes(k))return false;return true}
 function streakOccurrenceFilter(def,os){
@@ -1061,8 +1084,24 @@ function normaliseTargets(pinnedId){
  else{const v=100/cs.length;cs.forEach(c=>c.target=Math.round(v*100)/100)}
 }
 
+/* ---- Bottom nav "More" sheet: Calendar, Streaks and Achievements live here so the five main tabs
+   get proper room on a phone. The More button lights up while one of those pages is open. ---- */
+const MORE_ROUTES=[['calendar','cal','Calendar'],['streaks','flame','Streaks'],['achievements','trophy','Achievements']];
+function setMoreSheet(open){
+ const el=$('moreSheet'),btn=document.querySelector('[data-more-nav]');
+ if(btn)btn.setAttribute('aria-expanded',String(!!open));
+ if(!open){if(el)el.remove();return}
+ if(el)return;
+ document.body.insertAdjacentHTML('beforeend',`<div class="more-sheet" id="moreSheet" role="menu" aria-label="More pages">${MORE_ROUTES.map(([r,i,l])=>`<button role="menuitem" class="more-item${state.route===r?' active':''}" data-route="${r}">${iconSvg(i)}<span>${l}</span></button>`).join('')}</div>`);
+}
+function syncMoreNav(){
+ setMoreSheet(false);
+ const btn=document.querySelector('[data-more-nav]');
+ if(btn)btn.classList.toggle('active',MORE_ROUTES.some(([r])=>r===state.route));
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('moreSheet'))setMoreSheet(false)});
 function render(){
- if(onboarding){document.body.classList.add('onboarding');$('main').innerHTML=onboardingScreen();document.querySelectorAll('[data-route]').forEach(b=>b.classList.remove('active'));bind();return}
+ if(onboarding){document.body.classList.add('onboarding');$('main').innerHTML=onboardingScreen();document.querySelectorAll('[data-route]').forEach(b=>b.classList.remove('active'));setMoreSheet(false);bind();return}
  document.body.classList.remove('onboarding');
  // Opens a render pass: streak results and the occurrence lookup index are cached for the duration
  // of this one draw only (see passMemo/occurrenceIndexes), then thrown away, so the next draw -
@@ -1071,7 +1110,7 @@ function render(){
  if(outer){passCache=new Map();occIdxCache=null}
  renderPassDepth++;
  try{
-  ensureAchievementProgress();if(!views[state.route])state.route='dashboard';$('main').innerHTML=views[state.route]();document.querySelectorAll('[data-route]').forEach(b=>b.classList.toggle('active',b.dataset.route===state.route));bind();save();
+  ensureAchievementProgress();if(!views[state.route])state.route='dashboard';$('main').innerHTML=views[state.route]();document.querySelectorAll('[data-route]').forEach(b=>b.classList.toggle('active',b.dataset.route===state.route));syncMoreNav();bind();save();
  }finally{
   renderPassDepth--;
   if(outer){passCache=null;occIdxCache=null}
@@ -1197,12 +1236,13 @@ function dashboardStreakItems(){
  const picks=state.settings.dashboardStreakPicks;
  if(Array.isArray(picks)&&picks.length){
   return picks.map(p=>{
-   if(p.type==='custom'){const s=state.streaks.find(x=>x.id===p.id);if(!s)return null;const c=computeStreak(s);return {name:s.name,current:c.current,longest:c.longest,kind:'custom'};}
-   const h=habit(p.id);if(!h||!h.active)return null;const c=habitStreak(h.id);return {name:h.name,current:c.current,longest:c.longest,kind:'habit'};
+   if(p.type==='custom'){const s=state.streaks.find(x=>x.id===p.id);if(!s)return null;const c=computeStreak(s);const sc=s.scope==='CATEGORY'?cat(s.categoryId):null;return {name:s.name,current:c.current,longest:c.longest,kind:'custom',icon:sc?resolveCategoryIconId(sc):'flame',colour:sc?.colour||'#0F3D2E'};}
+   const h=habit(p.id);if(!h||!h.active)return null;return dashStreakItem(h);
   }).filter(Boolean);
  }
- return activeHabits().filter(h=>h.streakEnabled).map(h=>{const c=habitStreak(h.id);return {name:h.name,current:c.current,longest:c.longest,kind:'habit'}});
+ return activeHabits().filter(h=>h.streakEnabled).map(dashStreakItem);
 }
+function dashStreakItem(h){const c=habitStreakDetail(h.id);return {name:h.name,current:c.current,longest:c.longest,recent:c.recent,kind:'habit',icon:resolveHabitIconId(h),colour:cat(h.categoryId)?.colour||'#0F3D2E'}}
 function dashboardCustomizationPanel(){
  const picks=state.settings.dashboardStreakPicks||[];
  const isPicked=(type,id)=>picks.some(p=>p.type===type&&p.id===id);
@@ -1216,6 +1256,67 @@ function yearModePanel(){
 function penaltyModePanel(){
  const mode=state.settings.penaltyFloorMode==='daily'?'daily':'cumulative';
  return `<div class="panel"><h3>Non-Completion Penalty Style</h3><p class="muted">Controls how a non-completion penalty is allowed to affect your XP, everywhere a period or lifetime XP total is shown (Dashboard, Day tab, Analytics).</p><label style="display:flex;align-items:flex-start;gap:10px;margin:10px 0;font-weight:400"><input type="radio" name="penalty-floor-mode" value="cumulative" ${mode==='cumulative'?'checked':''} style="margin-top:3px;flex:none"><span><b>Cumulative</b> - only your Overall XP is floored at 0. A day, week, month or year can still show negative if its penalties outweigh what it earned - that's real, ongoing debt that persists until future completions earn enough to pay it back down.</span></label><label style="display:flex;align-items:flex-start;gap:10px;margin:10px 0;font-weight:400"><input type="radio" name="penalty-floor-mode" value="daily" ${mode==='daily'?'checked':''} style="margin-top:3px;flex:none"><span><b>Daily-contained</b> - each day's XP is floored at 0 on its own before it counts toward anything else. A bad day can still wipe out that day's own gains, but it can never drag down any other day, week, month or your overall total beyond that.</span></label><button class="btn primary" data-save-penalty-mode>Save penalty style</button></div>`;
+}
+
+/* ---------------- Dashboard cards (v2.14) ---------------- */
+// Level card: the bar and its left label are progress *within* the current level; the total XP sits
+// top-right so it's never mistaken for the in-level figure.
+function dashLevelCard(xp){
+ const lvl=level(xp),from=levelStart(lvl),to=levelNext(lvl),span=to-from,into=clamp(xp-from,0,span);
+ const n=v=>Math.round(v).toLocaleString();
+ return `<div class="level-card"><div class="lv-top"><b>Level ${lvl}</b><span class="lv-total">${n(Math.max(0,xp))} XP total</span></div>${progressBar(into/span*100)}<div class="lv-foot"><span>${n(into)} / ${n(span)} XP through this level</span><span>${n(Math.max(0,to-xp))} to Level ${lvl+1}</span></div></div>`;
+}
+// Holiday card: a single line (title, "i" button, action); the explanation sits behind the "i" and is
+// toggled in place without a re-render.
+function dashHolidayCard(hol){
+ const info=`<button type="button" class="info-btn" data-holiday-info aria-label="What does holiday mode do?" aria-expanded="false" title="What does holiday mode do?">${iconSvg('info')}</button>`;
+ const tip='Pauses non-completion penalties, streak breaks and dynamic weighting adjustments for as long as you like. Turn it off again when you\'re back.';
+ if(hol){
+  const label=hol.label&&hol.label!=='Holiday'?': '+esc(hol.label):'';
+  return `<div class="notice holiday-banner hol-card"><div class="hol-row"><div class="hol-title"><b>Holiday mode is on${label}</b>${info}</div><button class="btn danger small-btn" data-toggle-holiday aria-label="End holiday mode">End</button></div><div class="hol-sub">${hol.end?`Until ${fmtDate(hol.end)}`:'Until you turn it off'}</div><div class="hol-tip" hidden>${tip}</div></div>`;
+ }
+ return `<div class="panel compact holiday-banner hol-card"><div class="hol-row"><div class="hol-title"><b>Holiday mode</b>${info}</div><button class="btn primary small-btn" data-toggle-holiday aria-label="Start holiday mode">Start</button></div><div class="hol-tip" hidden>${tip}</div></div>`;
+}
+function scoreRing(score,size=56){
+ const r=24,circ=2*Math.PI*r,len=circ*clamp(score,0,100)/100;
+ return `<svg class="score-ring" viewBox="0 0 64 64" width="${size}" height="${size}" aria-hidden="true"><circle cx="32" cy="32" r="${r}" fill="none" stroke="#EFE6D3" stroke-width="7"/><circle cx="32" cy="32" r="${r}" fill="none" stroke="var(--primary)" stroke-width="7" stroke-linecap="round" stroke-dasharray="${len.toFixed(1)} ${circ.toFixed(1)}" transform="rotate(-90 32 32)"/><text x="32" y="37.5" text-anchor="middle">${score}</text></svg>`;
+}
+function joinNames(list){const n=list.slice(0,3).map(c=>c.name);if(list.length>3)n[2]=`${list.length-2} others`;return n.length<2?(n[0]||''):n.slice(0,-1).join(', ')+' and '+n[n.length-1]}
+// Category balance: one row per category showing how many points its actual share of activity sits
+// above (right) or below (left) its target share, plus the period's balance score.
+function categoryBalancePanel(period,k){
+ const b=periodBounds(period,k),cs=csIn(b.start,b.end),cats=activityDistribution(cs),score=balanceScore(cs);
+ const select=`<select class="pill-select" data-cat-balance-period aria-label="Period">${CATEGORY_BALANCE_PERIODS.map(([p,label])=>`<option value="${p}" ${p===period?'selected':''}>${label}</option>`).join('')}</select>`;
+ const head=`<div class="panel-head cb-head"><h3>Category balance</h3><div class="cb-actions">${select}<button class="icon-btn icon-only" data-route2="analytics" aria-label="Open analytics" title="Open analytics">${iconSvg('chart')}</button></div></div>`;
+ if(!cats.length)return `<div class="panel cat-balance">${head}<div class="empty">No active categories yet.</div></div>`;
+ if(score===null)return `<div class="panel cat-balance">${head}<div class="empty">Nothing completed in this period yet. Complete a habit to see how your time is balanced.</div></div>`;
+ const rows=cats.map(c=>({c,diff:Math.round(c.activity-c.target)}));
+ const maxAbs=Math.max(10,...rows.map(r=>Math.abs(r.diff)));
+ const behind=rows.filter(r=>r.diff<=-5).sort((a,b)=>a.diff-b.diff).map(r=>r.c),ahead=rows.filter(r=>r.diff>=5).sort((a,b)=>b.diff-a.diff).map(r=>r.c);
+ const parts=[];
+ if(behind.length)parts.push(`${esc(joinNames(behind))} ${behind.length>1?'are':'is'} behind target`);
+ if(ahead.length)parts.push(`${esc(joinNames(ahead))} ${ahead.length>1?'are':'is'} ahead`);
+ const summary=parts.length?parts.join('; ')+'.':'Every area is within 5 points of its target.';
+ const verdict=score>=80?'Well balanced':score>=60?'Fairly balanced':score>=40?'A bit lopsided':'Out of balance';
+ const body=rows.map(({c,diff})=>{
+  const a=Math.abs(diff),col=esc(c.colour);
+  const bar=diff===0?'<span class="div-ontarget"></span>':`<span class="div-bar ${diff>0?'over':'under'}" style="--w:${(a/maxAbs*50).toFixed(1)}%;--c:${col}"></span>`;
+  const lab=diff===0?'on target':`${diff>0?'+':'−'}${a} pts`;
+  return `<div class="div-row" title="${esc(c.name)}: actual ${c.activity.toFixed(1)}% · target ${c.target}%"><span class="cat-ic" style="--c:${col}">${iconSvg(resolveCategoryIconId(c))}</span><span class="div-name">${esc(c.name)}</span><div class="div-track"><span class="div-mid"></span>${bar}</div><span class="div-lab ${diff>0?'pos':diff<0?'neg':'zero'}">${lab}</span></div>`;
+ }).join('');
+ return `<div class="panel cat-balance">${head}<div class="score-line">${scoreRing(score)}<div><b>${verdict}</b><div class="muted small">${summary}</div></div></div><div class="div-legend"><span>Behind target</span><span>Ahead of target</span></div>${body}<p class="muted small cb-foot">Points = actual share of your activity minus its target share.</p></div>`;
+}
+function dashStreakCard(x){
+ const col=esc(x.colour||'#0F3D2E'),record=x.current>0&&x.current>=x.longest;
+ let dots='';
+ if(Array.isArray(x.recent)){const pad=Math.max(0,14-x.recent.length);dots=`<div class="sk-dots" style="--c:${col}">${'<i class="na"></i>'.repeat(pad)}${x.recent.map(d=>`<i${d?' class="on"':''}></i>`).join('')}</div>`}
+ return `<div class="sk-card${x.current?'':' dim'}"><div class="sk-top"><span class="cat-ic" style="--c:${col}">${iconSvg(x.icon)}</span>${record?'<span class="sk-badge">Best ever</span>':''}</div><div class="sk-num"><svg class="hi flame${x.current?' lit':''}"><use href="#hi-flame"></use></svg><b>${x.current}</b><span>day${x.current===1?'':'s'}</span></div><div class="sk-name">${esc(x.name)}</div>${dots}<div class="sk-best">Best ${x.longest}</div></div>`;
+}
+function dashStreaksPanel(title,items){
+ const head=`<div class="panel-head"><h3>${esc(title)}</h3><button class="icon-btn icon-only" data-route2="streaks" aria-label="Open streaks" title="Open streaks">${iconSvg('open')}</button></div>`;
+ if(!items.length)return `<div class="panel">${head}<div class="empty">No streaks to show. Turn on "Habit streak enabled" for a habit, or pick specific streaks in Settings → Customize dashboard.</div></div>`;
+ const note=items.some(x=>Array.isArray(x.recent))?'<p class="muted small sk-note">Dots = the last 14 times each habit was due.</p>':'';
+ return `<div class="panel streaks-panel">${head}<div class="sk-grid">${items.map(dashStreakCard).join('')}</div>${note}</div>`;
 }
 const views={
  todo(){return todoScreen()},
@@ -1232,25 +1333,24 @@ const views={
   const progressValues={today:periodProgress('day',k),week:periodProgress('week',k),last7:periodProgress('last7',k),month:periodProgress('month',k),last28:periodProgress('last28',k),year:periodProgress('year',k),last365:periodProgress('last365',k),overall:periodProgress('overall',k)};
   const xp=xpValues.overall,lvl=level(xp);
   const catBalPeriod=state.settings.categoryBalancePeriod||'day';
-  const cats=activityDistribution(csIn(...Object.values(periodBounds(catBalPeriod,k))));
   const hol=currentHoliday();
   const streakItems=dashboardStreakItems();
   const streaksTitle=(streakItems.length===0||streakItems.every(x=>x.kind==='habit'))?'Habit Streaks':'Streaks';
   const mainStreakDef=primaryOverallStreakDef();
   // Every section below is individually optional (Settings -> Customize dashboard); the
   // greeting/level card and holiday banner always show. Hidden sections just contribute ''.
-  const holidayHtml=hol?`<div class="notice holiday-banner"><span><b>Holiday mode is on${hol.label&&hol.label!=='Holiday'?': '+esc(hol.label):''}.</b> No non-completion penalties, streak breaks or dynamic weighting adjustments are being applied${hol.end?`, until ${fmtDate(hol.end)}`:' until you turn it off'}.</span><button class="btn danger small-btn" data-toggle-holiday>End holiday mode</button></div>`:`<div class="panel compact holiday-banner"><span class="muted">Away or taking a break? Holiday mode pauses penalties, streak breaks and weighting adjustments for however long you like.</span><button class="btn small-btn" data-toggle-holiday>Start holiday mode</button></div>`;
+  const holidayHtml=dashHolidayCard(hol);
   const xpCardsHtml=dm.xp&&dm.xp.length?`<div class="grid auto">${METRIC_PERIODS.filter(([p])=>dm.xp.includes(p)).map(([p,_,prefix])=>statCard(`${prefix} XP`,xpValues[p].toFixed(1),'XP')).join('')}</div>`:'';
   const balanceCardsHtml=dm.balance&&dm.balance.length?`<div class="grid auto">${METRIC_PERIODS.filter(([p])=>dm.balance.includes(p)).map(([p,_,prefix])=>statCard(`${prefix} Balance`,fmtScore(balanceValues[p]),balanceValues[p]===null?'No completions yet this period':'Balance Score')).join('')}</div>`:'';
   const progressCardsHtml=dm.progress&&dm.progress.length?`<div class="grid auto">${METRIC_PERIODS.filter(([p])=>dm.progress.includes(p)).map(([p,_,prefix])=>{const prog=progressValues[p];return statCard(`${prefix} Progress`,`${Math.round(prog.pct)}%`,`${prog.completed}/${prog.required} scheduled opportunities`)}).join('')}</div>`:'';
   const mainStreakHtml=dm.streak!==false?`<div class="grid auto">${statCard('Main Streak',overallStreak()+' days',RULE_LABELS[mainStreakDef.rule]||mainStreakDef.rule)}</div>`:'';
   const catBalPrefix=(CATEGORY_BALANCE_PERIODS.find(([p])=>p===catBalPeriod)||CATEGORY_BALANCE_PERIODS[0])[2];
-  const categoryBalanceHtml=dashVisible('categoryBalance')?`<div class="panel"><div class="panel-head"><h3>${esc(catBalPrefix)} Category Balance</h3><div><select data-cat-balance-period>${CATEGORY_BALANCE_PERIODS.map(([p,label])=>`<option value="${p}" ${p===catBalPeriod?'selected':''}>${label}</option>`).join('')}</select> <button class="btn" data-route2="analytics">Open analytics</button></div></div><div class="category-bars">${(()=>{const maxActual=Math.max(...cats.map(c=>c.activity),0);return cats.map(c=>`<div class="cat-line"><div>${categoryBadge(c)} <span>Actual ${c.activity.toFixed(1)}% · Target ${c.target}%</span></div>${categoryActivityBar(c.activity,c.target,maxActual,c.colour)}</div>`).join('')})()||'<div class="empty">Complete some habits to build category data.</div>'}</div></div>`:'';
+  const categoryBalanceHtml=dashVisible('categoryBalance')?categoryBalancePanel(catBalPeriod,k):'';
   const todayHabitsPanel=dashVisible('todayHabits')?`<div class="panel"><div class="panel-head"><h3>Today's Habits & Tasks</h3><button class="btn" data-route2="day">Open day</button></div>${habitRows(m.os)}</div>`:'';
-  const streaksPanel=dashVisible('streaksBox')?`<div class="panel"><div class="panel-head"><h3>${esc(streaksTitle)}</h3><button class="btn" data-route2="habits">Manage habits</button></div>${streakItems.length?streakItems.map(x=>`<div class="mini-row stat-row"><span>${esc(x.name)}</span><b class="num">${x.current}</b><span class="muted num">best ${x.longest}</span></div>`).join(''):'<div class="empty">No streaks to show. Turn on "Habit streak enabled" for a habit, or pick specific streaks in Settings → Customize dashboard.</div>'}</div>`:'';
+  const streaksPanel=dashVisible('streaksBox')?dashStreaksPanel(streaksTitle,streakItems):'';
   const twoColHtml=(todayHabitsPanel&&streaksPanel)?`<div class="grid two">${todayHabitsPanel}${streaksPanel}</div>`:(todayHabitsPanel+streaksPanel);
   const levellingHtml=dashVisible('levelling')?`<div class="panel"><h3>How Levelling Works</h3><p class="muted">Levels use a quadratic threshold: Level N begins at <b>${(Math.pow(lvl-1,2)*100).toLocaleString()} XP</b> and the next level begins at <b>${(Math.pow(lvl,2)*100).toLocaleString()} XP</b>. XP comes from completion ratio, base XP and dynamic category weighting.</p><button class="btn" data-route2="settings">Open scoring settings</button></div>`:'';
-  return `<section class="page"><div class="hero"><div><div class="eyebrow">PERSONAL BEHAVIOURAL ANALYTICS</div><h2>${currentGreeting()}${state.settings.userName?', '+esc(state.settings.userName):''}</h2><p class="muted">${fmtDate(k)}</p></div><div class="level-card"><b>Level ${lvl}</b>${progressBar((xp-levelStart(lvl))/(levelNext(lvl)-levelStart(lvl))*100)}<span>${Math.round(xp-levelStart(lvl))} / ${levelNext(lvl)-levelStart(lvl)} XP to next level</span></div></div>${holidayHtml}${xpCardsHtml}${balanceCardsHtml}${progressCardsHtml}${mainStreakHtml}${categoryBalanceHtml}${twoColHtml}${levellingHtml}</section>`;
+  return `<section class="page"><div class="hero"><div><h2>${currentGreeting()}${state.settings.userName?', '+esc(state.settings.userName):''}</h2><p class="muted">${fmtDate(k)}</p></div>${dashLevelCard(xp)}</div>${holidayHtml}${xpCardsHtml}${balanceCardsHtml}${progressCardsHtml}${mainStreakHtml}${categoryBalanceHtml}${twoColHtml}${levellingHtml}</section>`;
  },
  day(){
   const k=state.selectedDate,m=metrics(k,k),prev=addDays(k,-1),next=addDays(k,1);const overdue=catchupPool();
@@ -1550,17 +1650,17 @@ function todoSubmit(form,formId){
 
 // ---- Welcome (first run on a device with no saved data) ----
 let onboardStep='welcome',onboardName='',onboardBusy=false,onboardError='',onboardPrefill=null;
-const APP_MARK=`<svg class="app-mark" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="115" fill="#0F3D2E"/><circle cx="256" cy="256" r="146" fill="none" stroke="#F7F1E6" stroke-opacity=".16" stroke-width="35"/><circle cx="256" cy="256" r="146" fill="none" stroke="#F7F1E6" stroke-width="35" stroke-linecap="round" stroke-dasharray="715 917" transform="rotate(-90 256 256)"/><circle cx="112.6" cy="228.6" r="21.6" fill="#E2B257"/><path d="M193.2 260.4L237 304.2L321.7 216.6" fill="none" stroke="#F7F1E6" stroke-width="35" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const APP_MARK=`<svg class="app-mark" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="115" fill="#0F3D2E"/><circle cx="256" cy="256" r="146" fill="none" stroke="#F7F1E6" stroke-opacity=".16" stroke-width="35"/><circle cx="256" cy="256" r="146" fill="none" stroke="#F7F1E6" stroke-width="35" stroke-linecap="round" stroke-dasharray="715 917" transform="rotate(-90 256 256)"/><circle cx="112.6" cy="228.6" r="21.6" fill="#E2B257"/><path d="M215.1 194L215.1 318M296.9 194L296.9 318M215.1 256L296.9 256" fill="none" stroke="#F7F1E6" stroke-width="35" stroke-linecap="round"/></svg>`;
 function onboardingScreen(){
  const err=onboardError?`<div class="ob-error" role="alert">${esc(onboardError)}</div>`:'';
  if(onboardStep==='connect'){
   const pre=onboardPrefill||{};
-  return `<section class="page onboard"><div class="onboard-card">${APP_MARK}<div class="eyebrow">CONNECT</div><h2>Connect your data</h2><p class="muted">${IN_APPS_SCRIPT?'Enter your sync key. Leave it blank to use your Google sign-in instead.':'Enter the two details from your Apps Script project - or, on a device that\'s already set up, open Settings › Sync › "Connect another device" and scan the code.'}</p><form id="ob-connect-form" class="ob-form">${IN_APPS_SCRIPT?'':`<label>Sync address<input name="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(pre.url||'')}"></label>`}<label>Sync key<input name="key" autocomplete="off" spellcheck="false" placeholder="hts_…" value="${esc(pre.key||'')}"></label>${IN_APPS_SCRIPT?'':'<p class="muted small" style="margin:0">Tip: a connection link pasted into either box fills in both.</p>'}${err}<div class="ob-actions"><button type="button" class="btn" data-onboard="welcome" ${onboardBusy?'disabled':''}>Back</button><button class="btn primary" ${onboardBusy?'disabled':''}>${onboardBusy?'Connecting…':'Connect'}</button></div></form></div></section>`;
+  return `<section class="page onboard"><div class="onboard-card">${APP_MARK}<div class="eyebrow">CONNECT</div><h2>Connect your data</h2><p class="muted">${IN_APPS_SCRIPT?'Enter your sync key. Leave it blank to use your Google sign-in instead.':'Enter the two details from your Apps Script project - or, on a device that\'s already set up, open Settings › Sync › "Connect another device" and scan the code.'}</p><form id="ob-connect-form" class="ob-form">${IN_APPS_SCRIPT?'':`<label>Sync address<input name="url" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(pre.url||'')}"></label>`}<label>Sync key<input name="key" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="hts_…" value="${esc(pre.key||'')}"></label>${IN_APPS_SCRIPT?'':'<p class="muted small" style="margin:0">Tip: a connection link pasted into either box fills in both.</p>'}${err}<div class="ob-actions"><button type="button" class="btn" data-onboard="welcome" ${onboardBusy?'disabled':''}>Back</button><button class="btn primary" ${onboardBusy?'disabled':''}>${onboardBusy?'Connecting…':'Connect'}</button></div></form></div></section>`;
  }
  if(onboardStep==='empty-backend'){
   return `<section class="page onboard"><div class="onboard-card">${APP_MARK}<div class="eyebrow">CONNECTED</div><h2>Nothing saved there yet</h2><p class="muted">You're connected, but there's no data in that backup yet. How would you like to start? Whatever you choose is saved there and synced from now on.</p>${err}<div class="onboard-choices"><button class="onboard-choice" data-onboard-fresh="example" ${onboardBusy?'disabled':''}><b>Start with examples</b><span>A few sample habits to explore, ready to edit or delete</span></button><button class="onboard-choice" data-onboard-fresh="empty" ${onboardBusy?'disabled':''}><b>Start empty</b><span>Just the categories - add your own habits</span></button></div></div></section>`;
  }
- return `<section class="page onboard"><div class="onboard-card">${APP_MARK}<div class="eyebrow">WELCOME</div><h2>Habits Tracker</h2><p class="muted">Build habits, keep your life in balance, and get every job out of your head and into one place.</p><label class="ob-name">What should we call you?<input id="ob-name" maxlength="40" autocomplete="given-name" placeholder="Your first name (optional)" value="${esc(onboardName)}"></label>${err}<div class="onboard-choices"><button class="onboard-choice" data-onboard="connect"><b>I already use Habits Tracker</b><span>Connect to your synced data</span></button><button class="onboard-choice" data-onboard-fresh="example"><b>Start with examples</b><span>A few sample habits to explore, ready to edit or delete</span></button><button class="onboard-choice" data-onboard-fresh="empty"><b>Start empty</b><span>Just the categories - add your own habits</span></button></div><p class="muted small ob-foot">Your data stays on this device unless you connect it to your own sync backup.</p></div></section>`;
+ return `<section class="page onboard"><div class="onboard-card">${APP_MARK}<div class="eyebrow">WELCOME</div><h2>Habit Tracker</h2><p class="muted">Build habits, keep your life in balance, and get every job out of your head and into one place.</p><label class="ob-name">What should we call you?<input id="ob-name" maxlength="40" autocomplete="given-name" placeholder="Your first name (optional)" value="${esc(onboardName)}"></label>${err}<div class="onboard-choices"><button class="onboard-choice" data-onboard="connect"><b>I already use Habit Tracker</b><span>Connect to your synced data</span></button><button class="onboard-choice" data-onboard-fresh="example"><b>Start with examples</b><span>A few sample habits to explore, ready to edit or delete</span></button><button class="onboard-choice" data-onboard-fresh="empty"><b>Start empty</b><span>Just the categories - add your own habits</span></button></div><p class="muted small ob-foot">Your data stays on this device unless you connect it to your own sync backup.</p></div></section>`;
 }
 // Apps Script page on a new device: load the existing data straight away (as before), instead of
 // offering to start fresh. The welcome screen stays only if there's nothing to load or no access.
@@ -1610,9 +1710,9 @@ function probeBackend(url,key){
 }
 function connectErrorText(err){
  if(!err)return 'Something went wrong.';
- if(err.code==='unauthorized')return "That sync key doesn't match. Copy it again from your Apps Script project (run showSyncKey).";
+ if(err.code==='unauthorized')return "Your backend is expecting a different key. In your Apps Script project, open Project Settings (the gear) - under Script Properties, SYNC_KEY is the key it expects; copy it from there. If SYNC_KEY isn't listed, this address belongs to a different project: check it under Deploy › Manage deployments in the project where you ran showSyncKey.";
  if(err.code==='network')return navigator.onLine===false?"You're offline. Connect to the internet and try again.":"Couldn't reach that address. Check it's your web app address ending in /exec, and that its deployment's access is set to \"Anyone\".";
- if(err.code==='bad-response')return "That address didn't answer like a Habits Tracker backend. Check it's the web app address (ending in /exec) from Deploy › Manage deployments.";
+ if(err.code==='bad-response')return "That address didn't answer like a Habit Tracker backend. Check it's the web app address (ending in /exec) from Deploy › Manage deployments.";
  if(err.code==='invalid')return err.message;
  return err.message||'Something went wrong.';
 }
@@ -1625,23 +1725,41 @@ function decodeConnectCode(code){
   return o&&typeof o.u==='string'&&typeof o.k==='string'?{url:o.u,key:o.k}:null;
  }catch{return null}
 }
+// Sync keys are always "hts_" + 64 lowercase letters/digits (see newKey_ in Code.gs). Copying one can
+// easily bring along an invisible character, a phone keyboard's capital letter, or the rest of the
+// log message - so pull the key out of whatever was pasted.
+const SYNC_KEY_RE=/hts_[0-9a-f]{64}/i;
+function normalizeKey(raw){
+ const cleaned=String(raw||'').replace(/[\s\u00AD\u200B-\u200D\u2060\uFEFF]/g,'');
+ const m=cleaned.match(SYNC_KEY_RE);
+ return m?m[0].toLowerCase():cleaned;
+}
+function keyProblem(key){
+ if(/^hts_[0-9a-f]{64}$/.test(key))return null;
+ if(!/^hts_/i.test(key))return 'That doesn\'t look like a sync key - it should start with hts_. Copy it again from the Execution log after running showSyncKey.';
+ const n=key.length;
+ if(n<68)return `That sync key is ${68-n} character${68-n===1?'':'s'} short (${n} of 68). Make sure you copied all of it - it's hts_ followed by 64 letters and numbers.`;
+ if(n>68)return `That sync key has ${n-68} extra character${n-68===1?'':'s'} (${n} instead of 68). Copy just the key - hts_ followed by 64 letters and numbers.`;
+ return 'That sync key contains characters a sync key never has. It\'s hts_ followed by 64 letters (a-f) and numbers - copy it again.';
+}
 function readConnectInputs(form){
- let url=(form.querySelector('[name=url]')?.value||'').trim(),key=(form.querySelector('[name=key]')?.value||'').trim();
+ let url=(form.querySelector('[name=url]')?.value||'').trim(),key=normalizeKey(form.querySelector('[name=key]')?.value||'');
  for(const v of [url,key]){
   const m=v.match(/connect=([A-Za-z0-9_\-]+)/)||(/^[A-Za-z0-9_\-]{40,}$/.test(v)&&!/^hts_/.test(v)?[null,v]:null);
   const c=m&&decodeConnectCode(m[1]);
-  if(c)return c;
+  if(c)return {url:c.url,key:normalizeKey(c.key)};
  }
  return {url,key};
 }
 function validateConnect(url,key){
- if(IN_APPS_SCRIPT)return null;
+ if(IN_APPS_SCRIPT)return key?keyProblem(key):null; // blank = use your Google sign-in
  if(!url)return 'Enter your sync address.';
- let u;try{u=new URL(url)}catch{return "That sync address doesn't look like a web address."}
+ if(SYNC_KEY_RE.test(url.replace(/\s/g,'')))return 'It looks like the sync key is in the address box. The address is the web app link ending in /exec.';
+ let u;try{u=new URL(url)}catch{return "That sync address doesn't look like a web address. It's the web app link from Deploy › Manage deployments, ending in /exec."}
  const local=u.hostname==='localhost'||u.hostname==='127.0.0.1';
  if(u.protocol!=='https:'&&!(local&&u.protocol==='http:'))return 'The sync address must start with https://';
  if(!key)return 'Enter your sync key.';
- return null;
+ return keyProblem(key);
 }
 
 // ---- Settings: profile, sync, install ----
@@ -1658,12 +1776,12 @@ function deviceSettingsPanels(){
  }else{
   sync=`<div class="panel"><div class="panel-head"><h3>Sync</h3><span class="sync-pill" data-kind="off">Off</span></div><p class="muted" style="margin-top:0">This device isn't syncing - your data is only stored here. Connect it to your Google Drive backup to keep all your devices in step.</p><div class="btn-row"><button class="btn primary" data-sync-connect>Connect</button></div></div>`;
  }
- const install=installAvailable()?`<div class="panel install-panel"><div><h3>Install the app</h3><p class="muted" style="margin:0">Add Habits Tracker to this device as an app: its own icon, full screen, starts instantly and works offline.</p></div><button class="btn primary" data-install-app>Install</button></div>`:'';
+ const install=installAvailable()?`<div class="panel install-panel"><div><h3>Install the app</h3><p class="muted" style="margin:0">Add Habit Tracker to this device as an app: its own icon, full screen, starts instantly and works offline.</p></div><button class="btn primary" data-install-app>Install</button></div>`:'';
  return name+sync+install;
 }
 function syncConnectModal(prefill){
  const pre=prefill||{};
- modal(IN_APPS_SCRIPT?'Enter sync key':'Connect to your sync backup',`<form id="sync-connect-form" class="form-grid">${IN_APPS_SCRIPT?'':`<label class="full">Sync address<input name="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(pre.url||'')}"><small>Your Apps Script web app address (Deploy › Manage deployments).</small></label>`}<label class="full">Sync key<input name="key" autocomplete="off" spellcheck="false" placeholder="hts_…" value="${esc(pre.key||'')}"><small>From your Apps Script project: run <b>showSyncKey</b> and copy it from the log.${IN_APPS_SCRIPT?'':' A connection link pasted into either box fills in both.'}</small></label><div class="full ob-error" id="sync-connect-error" role="alert" hidden></div><div class="full modal-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Connect</button></div></form>`);
+ modal(IN_APPS_SCRIPT?'Enter sync key':'Connect to your sync backup',`<form id="sync-connect-form" class="form-grid">${IN_APPS_SCRIPT?'':`<label class="full">Sync address<input name="url" inputmode="url" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(pre.url||'')}"><small>Your Apps Script web app address (Deploy › Manage deployments).</small></label>`}<label class="full">Sync key<input name="key" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="hts_…" value="${esc(pre.key||'')}"><small>From your Apps Script project: run <b>showSyncKey</b> and copy it from the log.${IN_APPS_SCRIPT?'':' A connection link pasted into either box fills in both.'}</small></label><div class="full ob-error" id="sync-connect-error" role="alert" hidden></div><div class="full modal-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Connect</button></div></form>`);
 }
 function showConnectError(msg){const el=$('sync-connect-error');if(el){el.textContent=msg;el.hidden=!msg}}
 async function settingsConnect(form){
@@ -1783,7 +1901,7 @@ async function promptInstall(){
 function offerInstall(){
  if(!installAvailable()||$('installBanner'))return;
  const el=document.createElement('div');el.id='installBanner';el.className='update-banner';
- el.innerHTML='<span>Install Habits Tracker on this device?</span><button class="btn small-btn" data-install-app>Install</button><button class="btn small-btn ghost" data-install-dismiss aria-label="Not now">Not now</button>';
+ el.innerHTML='<span>Install Habit Tracker on this device?</span><button class="btn small-btn" data-install-app>Install</button><button class="btn small-btn ghost" data-install-dismiss aria-label="Not now">Not now</button>';
  document.body.appendChild(el);
 }
 
@@ -1836,10 +1954,13 @@ function bind(){
  if(!window.__habitsMainDelegation){
   window.__habitsMainDelegation=true;
   document.addEventListener('click',e=>{
+   if($('moreSheet')&&!e.target.closest('#moreSheet,[data-more-nav]'))setMoreSheet(false);
    const b=e.target.closest('button,[role="button"]');
    if(!b)return;
    const d=b.dataset;
    try{
+    if(d.moreNav!==undefined){setMoreSheet(!$('moreSheet'));return;}
+    if(d.holidayInfo!==undefined){const t=b.closest('.hol-card')?.querySelector('.hol-tip');if(t){t.hidden=!t.hidden;b.setAttribute('aria-expanded',String(!t.hidden))}return;}
     if(deviceClick(d))return;
     if(onboarding)return;
     if(todoClick(d))return;
@@ -2227,7 +2348,7 @@ function habitStreakCard(h){
  return `<div class="panel"><div class="panel-head"><h3>${esc(h.name)}</h3><span class="muted small">Habit streak</span></div><div class="big-progress">${s.current} day${s.current===1?'':'s'}</div><p class="muted">Best: ${s.longest} day${s.longest===1?'':'s'} · ${exCount} excluded date${exCount===1?'':'s'}</p><div class="modal-actions" style="justify-content:flex-start"><button class="btn" data-streak="${h.id}">Edit</button></div></div>`;
 }
 function downloadJSON(){const blob=new Blob([JSON.stringify(state,null,2)],{type:'application/json'}),a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=`habits-tracker-${todayKey()}.json`;a.click();URL.revokeObjectURL(a.href)}
-function importJSON(){const input=document.createElement('input');input.type='file';input.accept='.json,application/json';input.onchange=()=>{const f=input.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const x=JSON.parse(r.result);if(!x.categories||!x.habits||!x.completions)throw Error('Invalid Habits Tracker export.');x.version=VERSION;state=x;save();render()}catch(e){alert(e.message)}};r.readAsText(f)};input.click()}
+function importJSON(){const input=document.createElement('input');input.type='file';input.accept='.json,application/json';input.onchange=()=>{const f=input.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const x=JSON.parse(r.result);if(!x.categories||!x.habits||!x.completions)throw Error('Invalid Habit Tracker export.');x.version=VERSION;state=x;save();render()}catch(e){alert(e.message)}};r.readAsText(f)};input.click()}
 
 installModalDelegation();
 $('settingsBtn').onclick=()=>{state.route='settings';render()};
