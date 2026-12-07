@@ -1,11 +1,11 @@
 // Habit Tracker service worker: makes the installed app open instantly and work offline.
 // Bump CACHE with every release - that's what makes devices fetch the new files (and the app then
 // shows "A new version of the app is ready · Reload").
-const CACHE='habits-tracker-v54';
+const CACHE='habits-tracker-v55';
 const FONT_CACHE='habits-tracker-fonts-v1';
 const ASSETS=['./','./index.html','./styles.css','./app.js','./qrcode.js','./manifest.webmanifest',
- './icons/icon-192.png','./icons/icon-512.png','./icons/icon-maskable-192.png','./icons/icon-maskable-512.png',
- './icons/apple-touch-icon.png','./icons/favicon-32.png'];
+ './icons/h-192.png','./icons/h-512.png','./icons/h-maskable-192.png','./icons/h-maskable-512.png',
+ './icons/h-apple-touch.png','./icons/h-favicon-32.png'];
 // cache:'reload' bypasses the browser's HTTP cache, so a new release never re-caches old files.
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS.map(u=>new Request(u,{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(k=>k!==CACHE&&k!==FONT_CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));

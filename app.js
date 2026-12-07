@@ -61,7 +61,10 @@ const ICON_PATHS={
  cog:'<path d="M19.68 10.16 L22.10 10.56 L22.10 13.44 L19.68 13.84 L18.74 16.13 L20.16 18.12 L18.12 20.16 L16.13 18.74 L13.84 19.68 L13.44 22.10 L10.56 22.10 L10.16 19.68 L7.87 18.74 L5.88 20.16 L3.84 18.12 L5.26 16.13 L4.32 13.84 L1.90 13.44 L1.90 10.56 L4.32 10.16 L5.26 7.87 L3.84 5.88 L5.88 3.84 L7.87 5.26 L10.16 4.32 L10.56 1.90 L13.44 1.90 L13.84 4.32 L16.13 5.26 L18.12 3.84 L20.16 5.88 L18.74 7.87 Z"/><circle cx="12" cy="12" r="3.2"/>',
  info:'<circle cx="12" cy="12" r="9.5"/><line x1="12" y1="11" x2="12" y2="16.5"/><circle cx="12" cy="7.6" r="0.6" fill="currentColor"/>',
  open:'<path d="M7 17L17 7"/><path d="M9 7h8v8"/>',
- chev:'<path d="M7 10l5 5 5-5"/>'
+ chev:'<path d="M7 10l5 5 5-5"/>',
+ chevup:'<path d="M7 14l5-5 5 5"/>',
+ up:'<path d="M12 19V5"/><path d="M6 11l6-6 6 6"/>',
+ down:'<path d="M12 5v14"/><path d="M6 13l6 6 6-6"/>'
 };
 const ICONS={dumbbell:'Exercise',heart:'Social',book:'Reading',edit:'Writing',briefcase:'Work',flame:'Energy',sun:'Morning',moon:'Evening',star:'Favourite',target:'Goal',leaf:'Nature',coffee:'Coffee',music:'Music',palette:'Creativity',users:'People',home:'Home',droplet:'Health',phone:'Calls',trophy:'Achievement',flag:'General'};
 const DEFAULT_ICON='flag';
@@ -947,6 +950,14 @@ function computeStreak(def){
  const r=passMemo('cs:'+JSON.stringify(def||{}),()=>computeStreakCompute(def));
  return {current:r.current,longest:r.longest};
 }
+// Same memoised result plus `week`: the last 7 days (oldest first, ending today), each marked
+// 'done' (rule met), 'miss' (rule not met - broke the streak), 'rest' (neutral: nothing eligible, a
+// holiday, an excluded day) or 'today' (today, not met yet - still neutral). Shown as the dots on
+// the level card's streak line.
+function computeStreakDetail(def){
+ const r=passMemo('cs:'+JSON.stringify(def||{}),()=>computeStreakCompute(def));
+ return {current:r.current,longest:r.longest,week:(r.week||[]).map(d=>({...d}))};
+}
 function computeStreakCompute(def){
  // Generalised streak engine: any streak definition (overall, or scoped to a single category) with
  // its own rule (any completion / all included habits / strict full day), included weekdays,
@@ -956,7 +967,7 @@ function computeStreakCompute(def){
  // Every day before the earliest possible occurrence is neutral by that same rule, so starting the
  // scan there (rather than a fixed 10 years back) gives an identical result for far less work.
  const today=todayKey(),horizon=addDays(today,-3650),earliest=earliestOccurrenceDate(null,horizon);
- if(earliest===null)return {current:0,longest:0};
+ if(earliest===null)return {current:0,longest:0,week:Array.from({length:7},(_,i)=>{const k=addDays(today,i-6);return {date:k,status:k===today?'today':'rest'}})};
  const horizonStart=earliest>horizon?earliest:horizon;
  let all=occurrences(horizonStart,today);
  all=streakOccurrenceFilter(def,all);
@@ -982,7 +993,15 @@ function computeStreakCompute(def){
   }
   k=addDays(k,-1);
  }
- return {current,longest};
+ const week=[];
+ for(let i=6;i>=0;i--){
+  const d=addDays(today,-i);
+  let status='rest';
+  if(d>=horizonStart&&eligibleForStreak(def,d)){const met=streakDayMet(def,byDate[d]||[]);if(met===true)status='done';else if(met===false)status=d===today?'today':'miss'}
+  else if(d===today)status='today';
+  week.push({date:d,status});
+ }
+ return {current,longest,week};
 }
 function primaryOverallStreakDef(){return state.streaks.find(s=>s.scope==='OVERALL'&&s.active)||state.streaks.find(s=>s.scope==='OVERALL')||defaultOverallStreakDef(state.settings)}
 function overallStreak(){return computeStreak(primaryOverallStreakDef()).current}
@@ -1191,10 +1210,9 @@ function removeDayModal(oid,date){
 }
 
 const DASH_SECTIONS=[
- ['categoryBalance',"Today's Category Balance"],
- ['todayHabits',"Today's Habits & Tasks"],
- ['streaksBox','Streaks Box'],
- ['levelling','How Levelling Works']
+ ['categoryBalance','Category balance'],
+ ['streaksBox','Habit streaks'],
+ ['todayHabits',"Today's habits & tasks"]
 ];
 // Period families shown as Dashboard stat cards. Each tuple is [key, checkbox label, card-title
 // prefix] - the card title is simply `${prefix} ${family label}` (e.g. "Today's" + "XP" = "Today's
@@ -1248,7 +1266,7 @@ function dashboardCustomizationPanel(){
  const isPicked=(type,id)=>picks.some(p=>p.type===type&&p.id===id);
  const dm=dashMetrics();
  const metricRows=METRIC_FAMILIES.map(([fam,famLabel])=>`<div class="panel compact"><h3>${esc(famLabel)}</h3><div class="checks">${METRIC_PERIODS.map(([p,pLabel])=>`<label><input type="checkbox" data-dash-metric="${fam}:${p}" ${dashMetricOn(fam,p)?'checked':''}>${esc(pLabel)}</label>`).join('')}</div></div>`).join('');
- return `<div class="panel"><div class="panel-head"><h3>Customize Dashboard</h3></div><p class="muted">Choose exactly which period cards to show for XP, Balance and Progress, plus which other sections appear on the Dashboard. The greeting/level card and holiday banner always show.</p>${metricRows}<div class="panel compact"><h3>Main Streak</h3><div class="checks"><label><input type="checkbox" data-dash-metric="streak:main" ${dm.streak!==false?'checked':''}> Show Main Streak card</label></div></div><div class="panel compact"><h3>Other Sections</h3><div class="checks">${DASH_SECTIONS.map(([key,label])=>`<label><input type="checkbox" data-dash-section="${key}" ${dashVisible(key)?'checked':''}>${esc(label)}</label>`).join('')}</div></div><div class="modal-actions"><button class="btn primary" data-save-dash-sections>Save section visibility</button></div><h3>Streaks Shown in the Dashboard's Streaks Box</h3><p class="muted">Leave all unchecked to automatically show every habit with streaks enabled (the default). Check any to show only that specific set instead - habit streaks, custom streaks, or a mix.</p><div class="checks">${activeHabits().filter(h=>h.streakEnabled).map(h=>`<label><input type="checkbox" data-dash-streak-pick="habit:${h.id}" ${isPicked('habit',h.id)?'checked':''}>${esc(h.name)} <span class="muted small">(habit)</span></label>`).join('')}${state.streaks.map(s=>`<label><input type="checkbox" data-dash-streak-pick="custom:${s.id}" ${isPicked('custom',s.id)?'checked':''}>${esc(s.name)} <span class="muted small">(custom)</span></label>`).join('')}</div><div class="modal-actions"><button class="btn primary" data-save-dash-streaks>Save streak picks</button></div></div>`;
+ return `<div class="panel"><div class="panel-head"><h3>Customize Dashboard</h3></div><p class="muted">Choose which periods appear in the Dashboard's "Your stats" card (a period shows as a chip if any of XP, Balance or Progress is ticked for it, and only the ticked stats show for that period), plus which other sections appear. The greeting/level card and holiday card always show. Sections can also be folded away on the Dashboard itself with their arrow buttons.</p>${metricRows}<div class="panel compact"><h3>Main Streak</h3><div class="checks"><label><input type="checkbox" data-dash-metric="streak:main" ${dm.streak!==false?'checked':''}> Show the main streak in the level card</label></div></div><div class="panel compact"><h3>Other Sections</h3><div class="checks">${DASH_SECTIONS.map(([key,label])=>`<label><input type="checkbox" data-dash-section="${key}" ${dashVisible(key)?'checked':''}>${esc(label)}</label>`).join('')}</div></div><div class="modal-actions"><button class="btn primary" data-save-dash-sections>Save section visibility</button></div><h3>Streaks Shown in the Dashboard's Habit Streaks Section</h3><p class="muted">Leave all unchecked to automatically show every habit with streaks enabled (the default). Check any to show only that specific set instead - habit streaks, custom streaks, or a mix.</p><div class="checks">${activeHabits().filter(h=>h.streakEnabled).map(h=>`<label><input type="checkbox" data-dash-streak-pick="habit:${h.id}" ${isPicked('habit',h.id)?'checked':''}>${esc(h.name)} <span class="muted small">(habit)</span></label>`).join('')}${state.streaks.map(s=>`<label><input type="checkbox" data-dash-streak-pick="custom:${s.id}" ${isPicked('custom',s.id)?'checked':''}>${esc(s.name)} <span class="muted small">(custom)</span></label>`).join('')}</div><div class="modal-actions"><button class="btn primary" data-save-dash-streaks>Save streak picks</button></div></div>`;
 }
 function yearModePanel(){
  return `<div class="panel"><h3>Year Calculations</h3><p class="muted">Controls what "This year"/"This Year's" cards and ranges mean everywhere in the app - a fixed calendar year (1 Jan - 31 Dec) or a rolling trailing 12 months ending today.</p><label>Year period<select id="set-year-mode"><option value="calendar" ${state.settings.yearMode!=='trailing'?'selected':''}>Calendar year (1 Jan - 31 Dec)</option><option value="trailing" ${state.settings.yearMode==='trailing'?'selected':''}>Trailing 12 months</option></select></label><button class="btn primary" data-save-year-mode>Save year setting</button></div>`;
@@ -1261,10 +1279,19 @@ function penaltyModePanel(){
 /* ---------------- Dashboard cards (v2.14) ---------------- */
 // Level card: the bar and its left label are progress *within* the current level; the total XP sits
 // top-right so it's never mistaken for the in-level figure.
-function dashLevelCard(xp){
+function dashLevelCard(xp,streak){
  const lvl=level(xp),from=levelStart(lvl),to=levelNext(lvl),span=to-from,into=clamp(xp-from,0,span);
  const n=v=>Math.round(v).toLocaleString();
- return `<div class="level-card"><div class="lv-top"><b>Level ${lvl}</b><span class="lv-total">${n(Math.max(0,xp))} XP total</span></div>${progressBar(into/span*100)}<div class="lv-foot"><span>${n(into)} / ${n(span)} XP through this level</span><span>${n(Math.max(0,to-xp))} to Level ${lvl+1}</span></div></div>`;
+ const info=`<button type="button" class="info-btn on-dark" data-level-info aria-label="How levelling works" aria-expanded="false" title="How levelling works">${iconSvg('info')}</button>`;
+ const tip=`<div class="info-tip lv-tip" hidden><p>Each level needs more XP than the last: Level N starts at (N − 1)² × 100 XP, so Level ${lvl} began at <b>${n(from)} XP</b> and Level ${lvl+1} starts at <b>${n(to)} XP</b>.</p><p>You earn XP by completing habits and tasks: each one's base XP × how much of it you completed × its category's dynamic weighting (when that's on).</p><button class="btn small-btn" data-route2="settings">Scoring settings</button></div>`;
+ let streakLine='';
+ if(streak){
+  const t={done:'Streak kept',miss:'Missed',rest:'Rest day (doesn\'t count)',today:'Today - not done yet'};
+  const dots=streak.week.map(d=>`<i class="${d.status}" title="${esc(fmtDate(d.date))}: ${t[d.status]}"></i>`).join('');
+  const label=streak.current>0?`${streak.current}-day streak`:'No streak yet';
+  streakLine=`<div class="lv-streak" title="Main streak: ${esc(streak.rule)}"><svg class="hi flame${streak.current?' lit':''}"><use href="#hi-flame"></use></svg><b>${label}</b><span class="lv-best">best ${streak.longest}</span><span class="grow"></span><span class="lv-dots" aria-label="Last 7 days">${dots}</span></div>`;
+ }
+ return `<div class="level-card" data-info-scope><div class="lv-top"><span class="lv-name"><b>Level ${lvl}</b>${info}</span><span class="lv-total">${n(Math.max(0,xp))} XP total</span></div>${tip}${progressBar(into/span*100)}<div class="lv-foot"><span>${n(into)} / ${n(span)} XP through this level</span><span>${n(Math.max(0,to-xp))} to Level ${lvl+1}</span></div>${streakLine}</div>`;
 }
 // Holiday card: a single line (title, "i" button, action); the explanation sits behind the "i" and is
 // toggled in place without a re-render.
@@ -1273,9 +1300,9 @@ function dashHolidayCard(hol){
  const tip='Pauses non-completion penalties, streak breaks and dynamic weighting adjustments for as long as you like. Turn it off again when you\'re back.';
  if(hol){
   const label=hol.label&&hol.label!=='Holiday'?': '+esc(hol.label):'';
-  return `<div class="notice holiday-banner hol-card"><div class="hol-row"><div class="hol-title"><b>Holiday mode is on${label}</b>${info}</div><button class="btn danger small-btn" data-toggle-holiday aria-label="End holiday mode">End</button></div><div class="hol-sub">${hol.end?`Until ${fmtDate(hol.end)}`:'Until you turn it off'}</div><div class="hol-tip" hidden>${tip}</div></div>`;
+  return `<div class="notice holiday-banner hol-card" data-info-scope><div class="hol-row"><div class="hol-title"><b>Holiday mode is on${label}</b>${info}</div><button class="btn danger small-btn" data-toggle-holiday aria-label="End holiday mode">End</button></div><div class="hol-sub">${hol.end?`Until ${fmtDate(hol.end)}`:'Until you turn it off'}</div><div class="hol-tip info-tip" hidden>${tip}</div></div>`;
  }
- return `<div class="panel compact holiday-banner hol-card"><div class="hol-row"><div class="hol-title"><b>Holiday mode</b>${info}</div><button class="btn primary small-btn" data-toggle-holiday aria-label="Start holiday mode">Start</button></div><div class="hol-tip" hidden>${tip}</div></div>`;
+ return `<div class="panel compact holiday-banner hol-card" data-info-scope><div class="hol-row"><div class="hol-title"><b>Holiday mode</b>${info}</div><button class="btn primary small-btn" data-toggle-holiday aria-label="Start holiday mode">Start</button></div><div class="hol-tip info-tip" hidden>${tip}</div></div>`;
 }
 function scoreRing(score,size=56){
  const r=24,circ=2*Math.PI*r,len=circ*clamp(score,0,100)/100;
@@ -1284,12 +1311,13 @@ function scoreRing(score,size=56){
 function joinNames(list){const n=list.slice(0,3).map(c=>c.name);if(list.length>3)n[2]=`${list.length-2} others`;return n.length<2?(n[0]||''):n.slice(0,-1).join(', ')+' and '+n[n.length-1]}
 // Category balance: one row per category showing how many points its actual share of activity sits
 // above (right) or below (left) its target share, plus the period's balance score.
-function categoryBalancePanel(period,k){
+function categoryBalanceSection(period,k){
  const b=periodBounds(period,k),cs=csIn(b.start,b.end),cats=activityDistribution(cs),score=balanceScore(cs);
  const select=`<select class="pill-select" data-cat-balance-period aria-label="Period">${CATEGORY_BALANCE_PERIODS.map(([p,label])=>`<option value="${p}" ${p===period?'selected':''}>${label}</option>`).join('')}</select>`;
- const head=`<div class="panel-head cb-head"><h3>Category balance</h3><div class="cb-actions">${select}<button class="icon-btn icon-only" data-route2="analytics" aria-label="Open analytics" title="Open analytics">${iconSvg('chart')}</button></div></div>`;
- if(!cats.length)return `<div class="panel cat-balance">${head}<div class="empty">No active categories yet.</div></div>`;
- if(score===null)return `<div class="panel cat-balance">${head}<div class="empty">Nothing completed in this period yet. Complete a habit to see how your time is balanced.</div></div>`;
+ const actions=`<div class="cb-actions">${select}<button class="icon-btn icon-only" data-route2="analytics" aria-label="Open analytics" title="Open analytics">${iconSvg('chart')}</button></div>`;
+ const sec=(body,summary='')=>dashSection('categoryBalance','Category balance',{actions,summary,cls:'cat-balance'},()=>body);
+ if(!cats.length)return sec('<div class="empty">No active categories yet.</div>');
+ if(score===null)return sec('<div class="empty">Nothing completed in this period yet. Complete a habit to see how your time is balanced.</div>','No activity yet');
  const rows=cats.map(c=>({c,diff:Math.round(c.activity-c.target)}));
  const maxAbs=Math.max(10,...rows.map(r=>Math.abs(r.diff)));
  const behind=rows.filter(r=>r.diff<=-5).sort((a,b)=>a.diff-b.diff).map(r=>r.c),ahead=rows.filter(r=>r.diff>=5).sort((a,b)=>b.diff-a.diff).map(r=>r.c);
@@ -1304,7 +1332,7 @@ function categoryBalancePanel(period,k){
   const lab=diff===0?'on target':`${diff>0?'+':'−'}${a} pts`;
   return `<div class="div-row" title="${esc(c.name)}: actual ${c.activity.toFixed(1)}% · target ${c.target}%"><span class="cat-ic" style="--c:${col}">${iconSvg(resolveCategoryIconId(c))}</span><span class="div-name">${esc(c.name)}</span><div class="div-track"><span class="div-mid"></span>${bar}</div><span class="div-lab ${diff>0?'pos':diff<0?'neg':'zero'}">${lab}</span></div>`;
  }).join('');
- return `<div class="panel cat-balance">${head}<div class="score-line">${scoreRing(score)}<div><b>${verdict}</b><div class="muted small">${summary}</div></div></div><div class="div-legend"><span>Behind target</span><span>Ahead of target</span></div>${body}<p class="muted small cb-foot">Points = actual share of your activity minus its target share.</p></div>`;
+ return sec(`<div class="score-line">${scoreRing(score)}<div><b>${verdict}</b><div class="muted small">${summary}</div></div></div><div class="div-legend"><span>Behind target</span><span>Ahead of target</span></div>${body}<p class="muted small cb-foot">Points = actual share of your activity minus its target share.</p>`,`${score} / 100`);
 }
 function dashStreakCard(x){
  const col=esc(x.colour||'#0F3D2E'),record=x.current>0&&x.current>=x.longest;
@@ -1312,45 +1340,97 @@ function dashStreakCard(x){
  if(Array.isArray(x.recent)){const pad=Math.max(0,14-x.recent.length);dots=`<div class="sk-dots" style="--c:${col}">${'<i class="na"></i>'.repeat(pad)}${x.recent.map(d=>`<i${d?' class="on"':''}></i>`).join('')}</div>`}
  return `<div class="sk-card${x.current?'':' dim'}"><div class="sk-top"><span class="cat-ic" style="--c:${col}">${iconSvg(x.icon)}</span>${record?'<span class="sk-badge">Best ever</span>':''}</div><div class="sk-num"><svg class="hi flame${x.current?' lit':''}"><use href="#hi-flame"></use></svg><b>${x.current}</b><span>day${x.current===1?'':'s'}</span></div><div class="sk-name">${esc(x.name)}</div>${dots}<div class="sk-best">Best ${x.longest}</div></div>`;
 }
-function dashStreaksPanel(title,items){
- const head=`<div class="panel-head"><h3>${esc(title)}</h3><button class="icon-btn icon-only" data-route2="streaks" aria-label="Open streaks" title="Open streaks">${iconSvg('open')}</button></div>`;
- if(!items.length)return `<div class="panel">${head}<div class="empty">No streaks to show. Turn on "Habit streak enabled" for a habit, or pick specific streaks in Settings → Customize dashboard.</div></div>`;
- const note=items.some(x=>Array.isArray(x.recent))?'<p class="muted small sk-note">Dots = the last 14 times each habit was due.</p>':'';
- return `<div class="panel streaks-panel">${head}<div class="sk-grid">${items.map(dashStreakCard).join('')}</div>${note}</div>`;
+function dashStreaksSection(title,items){
+ const actions=`<button class="icon-btn icon-only" data-route2="streaks" aria-label="Open streaks" title="Open streaks">${iconSvg('open')}</button>`;
+ const active=items.filter(x=>x.current>0).length;
+ return dashSection('streaksBox',title,{actions,summary:items.length?`${active} active`:'',cls:'streaks-panel'},()=>{
+  if(!items.length)return '<div class="empty">No streaks to show. Turn on "Habit streak enabled" for a habit, or pick specific streaks in Settings → Customize dashboard.</div>';
+  const note=items.some(x=>Array.isArray(x.recent))?'<p class="muted small sk-note">Dots = the last 14 times each habit was due.</p>':'';
+  return `<div class="sk-grid">${items.map(dashStreakCard).join('')}</div>${note}`;
+ });
+}
+/* Collapsible dashboard sections. Which ones are folded, and which period the stats card shows, are
+   display preferences for this device only: kept in this browser's storage, never synced, and a
+   folded section's body isn't even built (just its one-line summary). */
+const DASH_UI_KEY=STORE+'::dashUi';
+const dashUi=(()=>{try{const v=JSON.parse(localStorage.getItem(DASH_UI_KEY)||'null');return {collapsed:Array.isArray(v?.collapsed)?v.collapsed:[],statsPeriod:typeof v?.statsPeriod==='string'?v.statsPeriod:'today'}}catch{return {collapsed:[],statsPeriod:'today'}}})();
+function saveDashUi(){try{localStorage.setItem(DASH_UI_KEY,JSON.stringify(dashUi))}catch{}}
+function dashSection(key,title,opts,bodyFn){
+ const c=dashUi.collapsed.includes(key),o=opts||{};
+ const lab=`${c?'Expand':'Collapse'} ${esc(title)}`;
+ const head=`<div class="panel-head sec-head"><button type="button" class="sec-title" data-dash-collapse="${key}" aria-expanded="${!c}" title="${lab}"><h3>${esc(title)}</h3></button>${c?(o.summary?`<span class="sec-summ">${o.summary}</span>`:'<span class="grow"></span>'):(o.actions||'<span class="grow"></span>')}<button type="button" class="icon-btn icon-only sec-chev" data-dash-collapse="${key}" aria-expanded="${!c}" aria-label="${lab}">${iconSvg(c?'chev':'chevup')}</button></div>`;
+ return `<div class="panel dash-sec${c?' collapsed':''}${o.cls?' '+o.cls:''}" data-sec="${key}">${head}${c?'':bodyFn()}</div>`;
+}
+// "Your stats": one card for XP, Balance and Progress. Chips pick the period (only periods ticked in
+// Settings -> Customize dashboard appear, and within a period only the stats ticked for it). Only the
+// selected period is computed.
+const STATS_CHIP_LABELS={today:'Today',week:'Week',last7:'7 days',month:'Month',last28:'28 days',year:'Year',last365:'12 months',overall:'All time'};
+function fmtXp(v){const r=Math.round(v*10)/10;return (Number.isInteger(r)?r:r.toFixed(1)).toLocaleString()}
+function xpDelta(p,k){
+ // Compares with the same stretch of the previous period: today vs yesterday, this week so far vs
+ // the same days last week, last 7 days vs the 7 before, and so on.
+ // Today is skipped: the day isn't over, so comparing it with all of yesterday would always look bad.
+ if(p==='overall'||p==='today')return null;
+ const r=p,b=periodBounds(r,k),end=b.end<k?b.end:k,n=daysBetween(b.start,end);
+ const pb=periodBounds(r,addDays(b.start,-1)),pn=addDays(pb.start,n),pEnd=pn<pb.end?pn:pb.end;
+ const cur=periodXp(b.start,end),prev=periodXp(pb.start,pEnd);
+ if(!(prev>0))return null;
+ const trailingYear=p==='year'&&state.settings.yearMode==='trailing';
+ const vs={week:'vs this point last week',last7:'vs previous 7 days',month:'vs this point last month',last28:'vs previous 28 days',year:trailingYear?'vs previous 12 months':'vs this point last year',last365:'vs previous 12 months'}[p];
+ return {pct:Math.round((cur-prev)/prev*100),vs};
+}
+function balanceVerdict(score){return score>=80?'Well balanced':score>=60?'Fairly balanced':score>=40?'A bit lopsided':'Out of balance'}
+function statsRing(pct,text,colour){
+ const r=24,c=2*Math.PI*r;
+ return `<svg class="mring" viewBox="0 0 64 64" width="58" height="58" aria-hidden="true"><circle cx="32" cy="32" r="${r}" fill="none" stroke="#EFE6D3" stroke-width="7"/>${pct>0?`<circle cx="32" cy="32" r="${r}" fill="none" stroke="${colour}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(c*clamp(pct,0,100)/100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 32 32)"/>`:''}<text x="32" y="37.5" text-anchor="middle">${text}</text></svg>`;
+}
+function statsSection(k,dm){
+ const fam={xp:dm.xp||[],balance:dm.balance||[],progress:dm.progress||[]};
+ const periods=METRIC_PERIODS.map(x=>x[0]).filter(p=>fam.xp.includes(p)||fam.balance.includes(p)||fam.progress.includes(p));
+ if(!periods.length)return '';
+ const p=periods.includes(dashUi.statsPeriod)?dashUi.statsPeriod:periods[0];
+ const r=p==='today'?'day':p,b=periodBounds(r,k);
+ const xp=fam.xp.includes(p)?(p==='overall'?lifetimeXp():periodXp(b.start,b.end)):null;
+ const summary=`${xp!==null?fmtXp(xp)+' XP · ':''}${STATS_CHIP_LABELS[p]}`;
+ return dashSection('stats','Your stats',{summary,cls:'stats-card'},()=>{
+  const chips=`<div class="pchips" role="tablist" aria-label="Period">${periods.map(x=>`<button type="button" role="tab" class="pchip${x===p?' on':''}" aria-selected="${x===p}" data-stats-period="${x}">${STATS_CHIP_LABELS[x]}</button>`).join('')}</div>`;
+  const cells=[];
+  if(xp!==null){
+   const d=xpDelta(p,k);
+   const dl=d?`<span class="delta ${d.pct>0?'up':d.pct<0?'down':'flat'}">${d.pct!==0?iconSvg(d.pct>0?'up':'down'):''}${d.pct===0?'No change':Math.abs(d.pct)+'%'}</span><small class="vs">${esc(d.vs)}</small>`:'';
+   cells.push(`<div class="tri-cell tri-xp"><span class="tri-lab">XP</span><b class="tri-big">${fmtXp(xp)}</b>${dl}</div>`);
+  }
+  if(fam.balance.includes(p)){
+   const sc=balanceScore(p==='overall'?state.completions:csIn(b.start,b.end));
+   cells.push(`<div class="tri-cell">${statsRing(sc||0,sc===null?'–':sc,'var(--primary)')}<span class="tri-lab">Balance</span><small>${sc===null?'No activity yet':balanceVerdict(sc)}</small></div>`);
+  }
+  if(fam.progress.includes(p)){
+   const pr=periodProgress(r,k),pct=Math.round(pr.pct);
+   cells.push(`<div class="tri-cell">${statsRing(pr.required?pct:0,pr.required?pct+'%':'–','#3E8E5F')}<span class="tri-lab">Progress</span><small>${pr.required?`${pr.completed} of ${pr.required} done`:'Nothing due'}</small></div>`);
+  }
+  return `${chips}<div class="tri tri-${cells.length}">${cells.join('')}</div>`;
+ });
 }
 const views={
  todo(){return todoScreen()},
  dashboard(){
-  const k=todayKey(),m=metrics(k,k),dm=dashMetrics();
-  // Every period value below is looked up once per family so the per-metric checkboxes in
-  // Settings -> Customize dashboard can show/hide any individual card without recomputing.
-  // XP totals are floored at 0 for display (same rule as lifetime XP): non-completion penalties
-  // can legitimately make a period's raw completions sum negative, but a period "total" reading
-  // below zero reads as a bug, not a score, so the floor is applied here at the display boundary
-  // only - the underlying completion.finalXp values themselves are left untouched.
-  const xpValues={today:periodXp(k,k),week:periodXp(...Object.values(periodBounds('week',k))),last7:periodXp(...Object.values(periodBounds('last7',k))),month:periodXp(...Object.values(periodBounds('month',k))),last28:periodXp(...Object.values(periodBounds('last28',k))),year:periodXp(...Object.values(periodBounds('year',k))),last365:periodXp(...Object.values(periodBounds('last365',k))),overall:lifetimeXp()};
-  const balanceValues={today:balanceScore(csIn(k,k)),week:balanceScore(csIn(...Object.values(periodBounds('week',k)))),last7:balanceScore(csIn(...Object.values(periodBounds('last7',k)))),month:balanceScore(csIn(...Object.values(periodBounds('month',k)))),last28:balanceScore(csIn(...Object.values(periodBounds('last28',k)))),year:balanceScore(csIn(...Object.values(periodBounds('year',k)))),last365:balanceScore(csIn(...Object.values(periodBounds('last365',k)))),overall:balanceScore(state.completions)};
-  const progressValues={today:periodProgress('day',k),week:periodProgress('week',k),last7:periodProgress('last7',k),month:periodProgress('month',k),last28:periodProgress('last28',k),year:periodProgress('year',k),last365:periodProgress('last365',k),overall:periodProgress('overall',k)};
-  const xp=xpValues.overall,lvl=level(xp);
-  const catBalPeriod=state.settings.categoryBalancePeriod||'day';
-  const hol=currentHoliday();
-  const streakItems=dashboardStreakItems();
-  const streaksTitle=(streakItems.length===0||streakItems.every(x=>x.kind==='habit'))?'Habit Streaks':'Streaks';
-  const mainStreakDef=primaryOverallStreakDef();
-  // Every section below is individually optional (Settings -> Customize dashboard); the
-  // greeting/level card and holiday banner always show. Hidden sections just contribute ''.
-  const holidayHtml=dashHolidayCard(hol);
-  const xpCardsHtml=dm.xp&&dm.xp.length?`<div class="grid auto">${METRIC_PERIODS.filter(([p])=>dm.xp.includes(p)).map(([p,_,prefix])=>statCard(`${prefix} XP`,xpValues[p].toFixed(1),'XP')).join('')}</div>`:'';
-  const balanceCardsHtml=dm.balance&&dm.balance.length?`<div class="grid auto">${METRIC_PERIODS.filter(([p])=>dm.balance.includes(p)).map(([p,_,prefix])=>statCard(`${prefix} Balance`,fmtScore(balanceValues[p]),balanceValues[p]===null?'No completions yet this period':'Balance Score')).join('')}</div>`:'';
-  const progressCardsHtml=dm.progress&&dm.progress.length?`<div class="grid auto">${METRIC_PERIODS.filter(([p])=>dm.progress.includes(p)).map(([p,_,prefix])=>{const prog=progressValues[p];return statCard(`${prefix} Progress`,`${Math.round(prog.pct)}%`,`${prog.completed}/${prog.required} scheduled opportunities`)}).join('')}</div>`:'';
-  const mainStreakHtml=dm.streak!==false?`<div class="grid auto">${statCard('Main Streak',overallStreak()+' days',RULE_LABELS[mainStreakDef.rule]||mainStreakDef.rule)}</div>`:'';
-  const catBalPrefix=(CATEGORY_BALANCE_PERIODS.find(([p])=>p===catBalPeriod)||CATEGORY_BALANCE_PERIODS[0])[2];
-  const categoryBalanceHtml=dashVisible('categoryBalance')?categoryBalancePanel(catBalPeriod,k):'';
-  const todayHabitsPanel=dashVisible('todayHabits')?`<div class="panel"><div class="panel-head"><h3>Today's Habits & Tasks</h3><button class="btn" data-route2="day">Open day</button></div>${habitRows(m.os)}</div>`:'';
-  const streaksPanel=dashVisible('streaksBox')?dashStreaksPanel(streaksTitle,streakItems):'';
-  const twoColHtml=(todayHabitsPanel&&streaksPanel)?`<div class="grid two">${todayHabitsPanel}${streaksPanel}</div>`:(todayHabitsPanel+streaksPanel);
-  const levellingHtml=dashVisible('levelling')?`<div class="panel"><h3>How Levelling Works</h3><p class="muted">Levels use a quadratic threshold: Level N begins at <b>${(Math.pow(lvl-1,2)*100).toLocaleString()} XP</b> and the next level begins at <b>${(Math.pow(lvl,2)*100).toLocaleString()} XP</b>. XP comes from completion ratio, base XP and dynamic category weighting.</p><button class="btn" data-route2="settings">Open scoring settings</button></div>`:'';
-  return `<section class="page"><div class="hero"><div><h2>${currentGreeting()}${state.settings.userName?', '+esc(state.settings.userName):''}</h2><p class="muted">${fmtDate(k)}</p></div>${dashLevelCard(xp)}</div>${holidayHtml}${xpCardsHtml}${balanceCardsHtml}${progressCardsHtml}${mainStreakHtml}${categoryBalanceHtml}${twoColHtml}${levellingHtml}</section>`;
+  const k=todayKey(),dm=dashMetrics();
+  // Only what's on screen is computed: the stats card works out just its selected period, and a
+  // folded section builds only its one-line summary.
+  const xp=lifetimeXp();
+  const mainDef=primaryOverallStreakDef();
+  const streak=dm.streak!==false?{...computeStreakDetail(mainDef),rule:RULE_LABELS[mainDef.rule]||mainDef.rule}:null;
+  const streakItems=dashVisible('streaksBox')?dashboardStreakItems():[];
+  const streaksTitle=(streakItems.length===0||streakItems.every(x=>x.kind==='habit'))?'Habit streaks':'Streaks';
+  const categoryBalanceHtml=dashVisible('categoryBalance')?categoryBalanceSection(state.settings.categoryBalancePeriod||'day',k):'';
+  const streaksPanel=dashVisible('streaksBox')?dashStreaksSection(streaksTitle,streakItems):'';
+  let todayHabitsPanel='';
+  if(dashVisible('todayHabits')){
+   const os=metrics(k,k).os,done=os.filter(o=>o.completion&&Number(o.completion.ratio)>=1).length;
+   todayHabitsPanel=dashSection('todayHabits',"Today's habits & tasks",{actions:'<button class="btn small-btn" data-route2="day">Open day</button>',summary:os.length?`${done} of ${os.length} done`:'Nothing due'},()=>habitRows(os));
+  }
+  const bottom=(todayHabitsPanel&&streaksPanel)?`<div class="grid two dash-bottom">${streaksPanel}${todayHabitsPanel}</div>`:(streaksPanel+todayHabitsPanel);
+  return `<section class="page"><div class="hero"><div><h2>${currentGreeting()}${state.settings.userName?', '+esc(state.settings.userName):''}</h2><p class="muted">${fmtDate(k)}</p></div>${dashLevelCard(xp,streak)}</div>${dashHolidayCard(currentHoliday())}${statsSection(k,dm)}${categoryBalanceHtml}${bottom}</section>`;
  },
  day(){
   const k=state.selectedDate,m=metrics(k,k),prev=addDays(k,-1),next=addDays(k,1);const overdue=catchupPool();
@@ -1960,7 +2040,9 @@ function bind(){
    const d=b.dataset;
    try{
     if(d.moreNav!==undefined){setMoreSheet(!$('moreSheet'));return;}
-    if(d.holidayInfo!==undefined){const t=b.closest('.hol-card')?.querySelector('.hol-tip');if(t){t.hidden=!t.hidden;b.setAttribute('aria-expanded',String(!t.hidden))}return;}
+    if(d.holidayInfo!==undefined||d.levelInfo!==undefined){const t=b.closest('[data-info-scope]')?.querySelector('.info-tip');if(t){t.hidden=!t.hidden;b.setAttribute('aria-expanded',String(!t.hidden))}return;}
+    if(d.dashCollapse){const i=dashUi.collapsed.indexOf(d.dashCollapse);if(i>=0)dashUi.collapsed.splice(i,1);else dashUi.collapsed.push(d.dashCollapse);saveDashUi();render();return;}
+    if(d.statsPeriod){dashUi.statsPeriod=d.statsPeriod;saveDashUi();render();return;}
     if(deviceClick(d))return;
     if(onboarding)return;
     if(todoClick(d))return;
