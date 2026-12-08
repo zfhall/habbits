@@ -1,7 +1,7 @@
 // Habit Tracker service worker: makes the installed app open instantly and work offline.
 // Bump CACHE with every release - that's what makes devices fetch the new files (and the app then
 // shows "A new version of the app is ready · Reload").
-const CACHE='habits-tracker-v55';
+const CACHE='habits-tracker-v56';
 const FONT_CACHE='habits-tracker-fonts-v1';
 const ASSETS=['./','./index.html','./styles.css','./app.js','./qrcode.js','./manifest.webmanifest',
  './icons/h-192.png','./icons/h-512.png','./icons/h-maskable-192.png','./icons/h-maskable-512.png',

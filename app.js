@@ -64,7 +64,14 @@ const ICON_PATHS={
  chev:'<path d="M7 10l5 5 5-5"/>',
  chevup:'<path d="M7 14l5-5 5 5"/>',
  up:'<path d="M12 19V5"/><path d="M6 11l6-6 6 6"/>',
- down:'<path d="M12 5v14"/><path d="M6 13l6 6 6-6"/>'
+ down:'<path d="M12 5v14"/><path d="M6 13l6 6 6-6"/>',
+ tick:'<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+ bolt:'<path d="M13 3L5 14h6l-1 7 8-11h-6l1-7z"/>',
+ plus:'<path d="M12 5v14M5 12h14"/>',
+ left:'<path d="M15 6l-6 6 6 6"/>',
+ right:'<path d="M9 6l6 6-6 6"/>',
+ x:'<path d="M6 6l12 12M18 6L6 18"/>',
+ calplus:'<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/><path d="M12 13v4M10 15h4"/>'
 };
 const ICONS={dumbbell:'Exercise',heart:'Social',book:'Reading',edit:'Writing',briefcase:'Work',flame:'Energy',sun:'Morning',moon:'Evening',star:'Favourite',target:'Goal',leaf:'Nature',coffee:'Coffee',music:'Music',palette:'Creativity',users:'People',home:'Home',droplet:'Health',phone:'Calls',trophy:'Achievement',flag:'General'};
 const DEFAULT_ICON='flag';
@@ -1114,11 +1121,15 @@ function setMoreSheet(open){
  document.body.insertAdjacentHTML('beforeend',`<div class="more-sheet" id="moreSheet" role="menu" aria-label="More pages">${MORE_ROUTES.map(([r,i,l])=>`<button role="menuitem" class="more-item${state.route===r?' active':''}" data-route="${r}">${iconSvg(i)}<span>${l}</span></button>`).join('')}</div>`);
 }
 function syncMoreNav(){
- setMoreSheet(false);
+ setMoreSheet(false);closePopover();
  const btn=document.querySelector('[data-more-nav]');
  if(btn)btn.classList.toggle('active',MORE_ROUTES.some(([r])=>r===state.route));
 }
-document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('moreSheet'))setMoreSheet(false)});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){if($('moreSheet'))setMoreSheet(false);if($('popover'))closePopover()}});
+// Swipe the Day tab's week strip sideways to move a week back or forward.
+let wsSwipe=null;
+document.addEventListener('touchstart',e=>{wsSwipe=e.target.closest&&e.target.closest('.ws')?{x:e.touches[0].clientX,y:e.touches[0].clientY}:null},{passive:true});
+document.addEventListener('touchend',e=>{if(!wsSwipe)return;const t=e.changedTouches[0],dx=t.clientX-wsSwipe.x,dy=t.clientY-wsSwipe.y;wsSwipe=null;if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.5&&!onboarding&&state.route==='day'){state.selectedDate=addDays(state.selectedDate,dx<0?7:-7);render()}},{passive:true});
 function render(){
  if(onboarding){document.body.classList.add('onboarding');$('main').innerHTML=onboardingScreen();document.querySelectorAll('[data-route]').forEach(b=>b.classList.remove('active'));setMoreSheet(false);bind();return}
  document.body.classList.remove('onboarding');
@@ -1181,28 +1192,6 @@ function targetActualPieCharts(cats,units,totalPreXp,cs){
  const hasActual=rows.some(r=>r.actual>0);
  return `<div class="dual-pie-wrap"><div class="pie-pair"><div class="pie-pair-item"><div class="pie-chart" style="background:${targetGrad}"></div><span class="pie-pair-label">Target</span></div><div class="pie-pair-item"><div class="pie-chart" style="background:${actualGrad}"></div><span class="pie-pair-label">Actual${hasActual?'':' · no data yet'}</span></div></div><div class="tp-legend"><div class="tp-legend-row tp-legend-head"><i></i><span>Category</span><b>Target</b><b>Actual</b></div>${rows.map(r=>`<div class="tp-legend-row"><i style="background:${esc(r.c.colour)}"></i><span>${esc(r.c.name)}</span><b>${fmt(r.target)}</b><b>${fmt(r.actual)}</b></div>`).join('')}</div></div>`;
 }
-function habitRows(os){if(!os.length)return '<div class="empty">Nothing scheduled for this date.</div>';return `<div class="habit-list">${os.map(o=>{const c=cat(o.habit.categoryId),x=o.completion;const status=x?(x.ratio>=1?'completed':'partial'):'pending';
- // Removal is only offered while a day is still pending - an occurrence that's already been marked
- // complete needs "Mark incomplete" first (from the Complete/Edit modal) before it can be removed, so
- // completion history is never silently dropped by the Remove action.
- const removeBtn=x?'':`<button class="btn small-btn danger" data-remove-day="${esc(o.id)}|${esc(o.date)}">Remove</button>`;
- // Both action buttons are wrapped in one .habit-actions container so the row's grid template
- // (which has exactly one column reserved for actions) always sees a single grid item here - two
- // separate top-level buttons would overflow into a second implicit grid row keyed to the icon
- // column's fixed 42px width, squashing the Remove button into a box far too small for its label.
- const checkBadge=status==='completed'?'<span class="check-badge">✓</span>':'';
- const typeTag=`<span class="type-tag ${o.habit.isTask?'task':'habit'}">${o.habit.isTask?'Task':'Habit'}</span>`;
- // Pending rows previously only ever showed the raw, unweighted baseXp - never the live dynamic
- // multiplier, even though the multiplier genuinely is computed live off current settings/activity
- // at this exact moment. Showing a "full completion" estimate here (scoreFor at 100%, same
- // assumption the old baseXp-only figure already made) alongside the base figure closes that gap:
- // the user can see at a glance what dynamic weighting is currently doing, without opening Complete.
- // Only shown when it actually differs from base XP (multiplier isn't ~1x), so a habit/task with no
- // weighting in effect right now still shows the same plain "N XP" it always has.
- const pendingEst=x?null:scoreFor(o.habit,o.date,o.habit.duration||0);
- const weighted=pendingEst&&Math.abs(pendingEst.multiplier-1)>0.005;
- const scoreHtml=x?`+${x.finalXp} XP`:(weighted?`<span class="base-xp">${o.habit.baseXp} XP</span><span class="weighted-xp ${pendingEst.multiplier>1?'bonus':'discount'}" title="${pendingEst.multiplier.toFixed(2)}× dynamic weighting right now">→ ${pendingEst.finalXp.toFixed(1)} XP</span>`:`${o.habit.baseXp} XP`);
- return `<div class="habit-row ${status}"><div class="habit-icon" style="--cat:${esc(c?.colour||'#94a3b8')}">${habitIconSvg(o.habit)}${checkBadge}</div><div class="habit-main"><div class="habit-title">${esc(o.habit.name)} ${typeTag}</div><div class="habit-meta">${categoryBadge(c)} ${o.schedule.time?`<span>${esc(o.schedule.time)}</span>`:''} ${o.habit.duration?`<span>${o.habit.duration} min planned</span>`:''}</div></div><div class="habit-score">${scoreHtml}</div><div class="status-pill ${status}">${status==='pending'?'Pending':status==='partial'?`${Math.round(x.ratio*100)}%`:'Complete'}</div><div class="habit-actions"><button class="btn small-btn" data-complete="${esc(o.id)}">${x?'Edit':'Complete'}</button>${removeBtn}</div></div>`}).join('')}</div>`}
 function removeDayModal(oid,date){
  const o=occurrences(date,date).find(x=>x.id===oid);
  if(!o)return;
@@ -1411,6 +1400,128 @@ function statsSection(k,dm){
   return `${chips}<div class="tri tri-${cells.length}">${cells.join('')}</div>`;
  });
 }
+
+/* ---------------- Day tab + shared habits & tasks checklist (v2.16) ---------------- */
+const WEEKDAYS=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+function shortDay(k){const d=parseDate(k);return `${WEEKDAYS[d.getDay()].slice(0,3)} ${d.getDate()}`}
+function fmtMShort(n){n=Math.max(0,Math.round(Number(n)||0));const h=Math.floor(n/60),m=n%60;return h?(m?`${h}h${pad(m)}`:`${h}h`):`${m}m`}
+const occDone=o=>!!(o.completion&&Number(o.completion.ratio)>=1);
+function dayHeader(k){
+ const today=todayKey(),d=parseDate(k);
+ const title=k===today?'Today':k===addDays(today,-1)?'Yesterday':k===addDays(today,1)?'Tomorrow':WEEKDAYS[d.getDay()];
+ const sub=`${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}${d.getFullYear()!==parseDate(today).getFullYear()?' '+d.getFullYear():''}`;
+ const jump=k!==today?`<button class="pill-btn" data-date="${today}">Today</button>`:'';
+ return `<div class="dhead"><div class="dhead-t"><h2>${title}</h2><span class="muted">${sub}</span></div>${jump}<button class="icon-btn icon-only" data-date="${addDays(k,-1)}" aria-label="Previous day" title="Previous day">${iconSvg('left')}</button><button class="icon-btn icon-only" data-date="${addDays(k,1)}" aria-label="Next day" title="Next day">${iconSvg('right')}</button></div>`;
+}
+function dayRing(pct,num,cls){
+ const r=26,c=2*Math.PI*r;
+ return `<svg class="ws-ring" viewBox="0 0 64 64" aria-hidden="true"><circle class="ws-track" cx="32" cy="32" r="${r}" fill="none" stroke-width="6"/>${pct>0?`<circle class="ws-fill" cx="32" cy="32" r="${r}" fill="none" stroke-width="6" stroke-linecap="round" stroke-dasharray="${(c*Math.min(pct,100)/100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 32 32)"/>`:''}<text x="32" y="39.5" text-anchor="middle">${num}</text></svg>`;
+}
+// Week strip: the selected day's week; each day's ring fills with the share of that day's habits and
+// tasks fully done. Tap a day to open it; swipe the strip sideways for the previous/next week.
+function weekStrip(k){
+ const today=todayKey(),dow=parseDate(k).getDay(),start=addDays(k,-(state.settings.weekStartsMonday?(dow+6)%7:dow));
+ let out='';
+ for(let i=0;i<7;i++){
+  const key=addDays(start,i),d=parseDate(key),fut=key>today;
+  let pct=0,label='';
+  if(!fut){const os=metrics(key,key).os;pct=os.length?os.filter(occDone).length/os.length*100:0;label=os.length?`, ${os.filter(occDone).length} of ${os.length} done`:', nothing scheduled'}
+  out+=`<button type="button" class="ws-day${key===k?' on':''}${key===today?' today':''}${fut?' fut':''}${!fut&&pct>=100?' full':''}" data-date="${key}" aria-label="${esc(fmtDate(key))}${label}"${key===k?' aria-current="date"':''}><small>${WEEKDAYS[d.getDay()][0]}</small>${dayRing(pct,d.getDate())}</button>`;
+ }
+ return `<div class="ws" role="group" aria-label="Week">${out}</div>`;
+}
+// Day stats (B3): a big "done" count with a thick progress bar, then XP / Balance / Time.
+function dayStatsCard(k,m){
+ const os=m.os,total=os.length,done=os.filter(occDone).length,fut=k>todayKey(),all=total>0&&done===total;
+ const sub=!total?'Nothing scheduled':fut?'Planned':all?(k===todayKey()?'All done for today':'All done'):`${total-done} to go`;
+ const sc=balanceScore(m.cs);
+ const time=m.planned?`${fmtMShort(m.actual)}<small>/${fmtMShort(m.planned)}</small>`:(m.actual?fmtMShort(m.actual):'–');
+ return `<div class="panel day-stats${all?' all-done':''}"><div class="ds-hero"><div class="ds-count"><b>${total?`${done}/${total}`:'0'}</b><span>done</span></div><div class="ds-right"><div class="ds-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}" aria-label="${done} of ${total} done"><span style="width:${total?(done/total*100).toFixed(1):0}%"></span></div><div class="ds-meta"><b>${all?iconSvg('tick'):''}${total?Math.round(done/total*100):0}%</b><span>${sub}</span></div></div></div><div class="ds-strip"><div><span class="tri-lab">XP</span><b>${fmtXp(periodXp(k,k))}</b></div><div><span class="tri-lab">Balance</span><b>${sc===null?'–':`${sc}<small>/100</small>`}</b></div><div><span class="tri-lab">Time</span><b>${time}</b></div></div></div>`;
+}
+function rowXpHtml(o){
+ const x=o.completion;
+ if(x)return `<span class="lr-xp got" title="${esc(fmtXp(x.finalXp))} XP earned">+${fmtXp(x.finalXp)}</span>`;
+ const p=scoreFor(o.habit,o.date,o.habit.duration||0),w=Math.abs(p.multiplier-1)>0.005,base=Number(o.habit.baseXp||0);
+ const title=w?`${fmtXp(base)} XP × ${p.multiplier.toFixed(2)} dynamic weighting right now`:`${fmtXp(base)} XP`;
+ return `<span class="lr-xp${w?(p.multiplier>1?' boost':' cut'):''}" title="${esc(title)}">${w?iconSvg('bolt'):''}${fmtXp(w?p.finalXp:base)}</span>`;
+}
+function checklistRow(o,opts){
+ const x=o.completion,c=cat(o.habit.categoryId),col=esc(c?.colour||'#94a3b8'),name=o.habit.name;
+ const st=x?(Number(x.ratio)>=1?'done':'partial'):'pending',fut=o.date>todayKey(),ref=`${esc(o.id)}|${esc(o.date)}`;
+ const label=st==='done'?`Mark ${name} not done`:st==='partial'?`${name} is ${Math.round(x.ratio*100)}% done: edit`:`Mark ${name} done`;
+ const inner=st==='done'?`<span class="ck-in done">${iconSvg('tick')}</span>`:st==='partial'?`<span class="ck-in partial" style="--p:${clamp(Number(x.ratio)*100,0,100).toFixed(0)}%"></span>`:'<span class="ck-in"></span>';
+ const check=`<button type="button" class="ck" data-quick-toggle="${ref}" aria-label="${esc(label)}"${fut?' disabled title="You can complete this on the day"':''}>${inner}</button>`;
+ const meta=[o.schedule.time||'',o.habit.duration?`${o.habit.duration} min`:'',c?.name||''].filter(Boolean).map(esc).join(' · ')+(st==='partial'?` · ${Math.round(x.ratio*100)}%`:'')+(o.habit.isTask?' <span class="tsk">Task</span>':'');
+ const more=opts.menu?`<button type="button" class="lr-more" data-row-menu="${ref}" aria-label="More options for ${esc(name)}" aria-haspopup="menu">${iconSvg('more')}</button>`:'';
+ return `<div class="lr ${st}">${check}<button type="button" class="lr-body" data-complete="${esc(o.id)}" data-date2="${esc(o.date)}" aria-label="${esc(name)}: ${x?'edit completion':'complete with details'}"><span class="cat-ic" style="--c:${col}">${habitIconSvg(o.habit)}</span><span class="lr-main"><b>${esc(name)}</b><small>${meta}</small></span>${rowXpHtml(o)}</button>${more}</div>`;
+}
+// The habits & tasks checklist, used by both the Day tab (with ⋯ menus) and the Dashboard. Still to do
+// comes first in time order (untimed last); finished items fold into "Done" at the bottom.
+function checklist(os,opts={}){
+ if(!os.length)return `<div class="empty">${esc(opts.empty||'Nothing scheduled for this day.')}</div>`;
+ const t=o=>o.schedule.time||'99:99',byTime=(a,b)=>t(a).localeCompare(t(b))||a.habit.name.localeCompare(b.habit.name);
+ const open=os.filter(o=>!occDone(o)).sort(byTime),done=os.filter(occDone).sort(byTime);
+ const key=opts.doneKey||'done',folded=dashUi.collapsed.includes(key);
+ const row=o=>checklistRow(o,opts);
+ const allDone=!open.length?`<div class="lr-alldone">${iconSvg('tick')}<span>Everything's done.</span></div>`:'';
+ const doneHtml=done.length?`<button type="button" class="done-sep${folded?' folded':''}" data-dash-collapse="${key}" aria-expanded="${!folded}">${iconSvg('chev')}Done · ${done.length}</button>${folded?'':done.map(row).join('')}`:'';
+ return `<div class="checklist">${open.map(row).join('')}${allDone}${doneHtml}</div>`;
+}
+function dayListPanel(k,os,title='Habits &amp; tasks'){
+ const done=os.filter(occDone).length,fut=k>todayKey();
+ return `<div class="panel day-list"><div class="panel-head lh"><h3>${title}</h3>${os.length?`<span class="lh-count">${done} of ${os.length} done</span>`:''}<span class="grow"></span><button class="pill-btn add-btn" data-add-menu="${k}" aria-haspopup="menu">${iconSvg('plus')}Add</button></div>${fut&&os.length?'<p class="muted small lh-note">Planning ahead: you can tick these off on the day.</p>':''}${checklist(os,{menu:true,doneKey:'done:day'})}</div>`;
+}
+// Catch up (O2): one row per habit, its missed dates as chips. Tap a date for what to do with it.
+function catchupSection(){
+ const pool=catchupPool();
+ if(!pool.length)return '';
+ const groups=new Map();
+ for(const o of pool){if(!groups.has(o.habit.id))groups.set(o.habit.id,[]);groups.get(o.habit.id).push(o)}
+ const windowDays=Math.max(1,Math.round(Number(state.settings.catchupWindowDays)||7)),maxPer=Math.max(1,Math.round(Number(state.settings.catchupMaxPerHabit)||2));
+ return dashSection('catchup','Catch up',{summary:`${pool.length} missed`,actions:`<span class="od-count">${pool.length} missed</span><span class="grow"></span>`,cls:'catchup'},()=>{
+  const rows=[...groups.values()].map(list=>{const h=list[0].habit,c=cat(h.categoryId);return `<div class="od-row"><span class="cat-ic" style="--c:${esc(c?.colour||'#94a3b8')}">${habitIconSvg(h)}</span><div class="lr-main"><b>${esc(h.name)}</b><div class="d-chips">${list.map(o=>`<button type="button" class="d-chip" data-catchup-menu="${esc(o.id)}" aria-haspopup="menu" aria-label="${esc(h.name)}, missed ${esc(fmtDate(o.date))}">${shortDay(o.date)}</button>`).join('')}</div></div><button type="button" class="lr-more" data-dismiss-habit-catchups="${esc(list.map(o=>o.id).join(','))}" aria-label="Dismiss ${esc(h.name)}'s missed days" title="Dismiss these">${iconSvg('x')}</button></div>`}).join('');
+  return `${rows}<p class="muted small od-foot">Missed in the last ${windowDays} day${windowDays===1?'':'s'} (up to ${maxPer} per habit). Tap a date to catch up.</p>`;
+ });
+}
+/* Popover menus (row ⋯, Add, catch-up dates). One at a time; closed by any outside tap, Escape or a redraw. */
+function closePopover(){const p=$('popover');if(p)p.remove()}
+function openPopover(anchor,title,items){
+ closePopover();
+ const html=`<div class="popover" id="popover" role="menu" aria-label="${esc(title)}"><div class="pop-t">${esc(title)}</div>${items.map(it=>`<button type="button" role="menuitem" class="pop-i${it.cls?' '+it.cls:''}" ${it.attr}>${iconSvg(it.icon)}<span>${esc(it.label)}</span></button>`).join('')}</div>`;
+ document.body.insertAdjacentHTML('beforeend',html);
+ const p=$('popover'),r=anchor.getBoundingClientRect(),w=p.offsetWidth,h=p.offsetHeight;
+ const left=Math.max(8,Math.min(r.right-w,innerWidth-w-8));
+ const below=r.bottom+6+h<innerHeight-76;
+ p.style.left=`${left+scrollX}px`;p.style.top=`${(below?r.bottom+6:r.top-h-6)+scrollY}px`;
+ p.querySelector('button')?.focus({preventScroll:true});
+}
+function rowMenu(anchor,oid,date){
+ const o=occurrences(date,date).find(x=>x.id===oid);if(!o)return;
+ const items=[{icon:o.completion?'edit':'check',label:o.completion?'Edit completion':'Complete with details',attr:`data-complete="${esc(o.id)}" data-date2="${esc(o.date)}"`}];
+ if(!o.completion)items.push({icon:'calplus',label:'Remove from this day…',attr:`data-remove-day="${esc(o.id)}|${esc(o.date)}"`});
+ items.push({icon:o.habit.isTask?'todo':'list',label:o.habit.isTask?'Edit task':'Edit habit',attr:o.habit.isTask?`data-edit-t="${esc(o.habit.id)}"`:`data-edit-h="${esc(o.habit.id)}"`});
+ openPopover(anchor,o.habit.name,items);
+}
+function catchupMenu(anchor,oid){
+ const o=catchupPool().find(x=>x.id===oid);if(!o)return;
+ openPopover(anchor,`${o.habit.name} · ${shortDay(o.date)}`,[
+  {icon:'check',label:`Mark done for ${shortDay(o.date)}`,attr:`data-catchup="${esc(o.id)}"`},
+  {icon:'calplus',label:'Do it today instead',attr:`data-add-catchup="${esc(o.id)}"`},
+  {icon:'x',label:'Dismiss',attr:`data-dismiss-catchup="${esc(o.id)}"`,cls:'dim'}]);
+}
+// One-tap completion from the circle: completes at 100% (planned minutes as the actual time), or
+// marks a done item not done again. Either way an Undo restores exactly what was there before.
+function quickToggle(oid,date){
+ const o=occurrences(date,date).find(x=>x.id===oid);if(!o)return;
+ if(o.date>todayKey())return;
+ if(o.completion&&Number(o.completion.ratio)<1){completionModal(o);return}
+ const before=state.completions.slice();
+ if(o.completion){revertCompletion(o);offerUndo(`${o.habit.name} marked not done.`,()=>{state.completions=before})}
+ else{completeOccurrence(o,o.habit.duration||0,'',todayKey(),'SCHEDULED');offerUndo(`${o.habit.name} done.`,()=>{state.completions=before})}
+ render();
+ if(!o.completion)maybeAskTodoLink(o.habit);
+}
 const views={
  todo(){return todoScreen()},
  dashboard(){
@@ -1427,21 +1538,17 @@ const views={
   let todayHabitsPanel='';
   if(dashVisible('todayHabits')){
    const os=metrics(k,k).os,done=os.filter(o=>o.completion&&Number(o.completion.ratio)>=1).length;
-   todayHabitsPanel=dashSection('todayHabits',"Today's habits & tasks",{actions:'<button class="btn small-btn" data-route2="day">Open day</button>',summary:os.length?`${done} of ${os.length} done`:'Nothing due'},()=>habitRows(os));
+   todayHabitsPanel=dashSection('todayHabits',"Today's habits & tasks",{actions:`<span class="lh-count">${os.length?`${done} of ${os.length}`:''}</span><button class="icon-btn icon-only" data-date="${k}" aria-label="Open today in the Day tab" title="Open the Day tab">${iconSvg('open')}</button>`,summary:os.length?`${done} of ${os.length} done`:'Nothing due'},()=>checklist(os,{menu:false,doneKey:'done:dash',empty:'Nothing scheduled for today.'}));
   }
   const bottom=(todayHabitsPanel&&streaksPanel)?`<div class="grid two dash-bottom">${streaksPanel}${todayHabitsPanel}</div>`:(streaksPanel+todayHabitsPanel);
   return `<section class="page"><div class="hero"><div><h2>${currentGreeting()}${state.settings.userName?', '+esc(state.settings.userName):''}</h2><p class="muted">${fmtDate(k)}</p></div>${dashLevelCard(xp,streak)}</div>${dashHolidayCard(currentHoliday())}${statsSection(k,dm)}${categoryBalanceHtml}${bottom}</section>`;
  },
  day(){
-  const k=state.selectedDate,m=metrics(k,k),prev=addDays(k,-1),next=addDays(k,1);const overdue=catchupPool();
-  // Correction from the original Phase 1 delivery: this is just a plain Balance Score % for the
-  // viewed day, the same stat-card treatment Analytics already uses for its "Balance" figure - NOT
-  // the Dashboard's full category-breakdown-bars panel. A fuller category view here (if wanted at
-  // all) is being reconsidered as part of the Phase 4 visual redesign instead.
-  return `<section class="page"><div class="page-head"><div><div class="eyebrow">DAILY WORKSPACE</div><h2>${fmtDate(k)}</h2><p class="muted">Today is ${fmtDate(todayKey())}. Past days can be edited; future days are view-only for completion.</p></div><div class="date-nav"><button class="btn" data-date="${prev}">← Previous</button><button class="btn" data-date="${todayKey()}">Today</button><button class="btn" data-date="${next}">Next →</button></div></div><div class="grid five">${statCard('XP',periodXp(k,k).toFixed(1))}${statCard('Balance',fmtScore(balanceScore(m.cs)))}${statCard('Progress',Math.round(dailyStrictProgress(k))+'%')}${statCard('Planned',fmtM(m.planned))}${statCard('Actual',fmtM(m.actual))}</div><div class="panel"><div class="panel-head"><h3>Habits & Tasks for ${fmtDate(k)}</h3><div><button class="btn" data-add-day="${k}">+ Add habit for this day</button> <button class="btn" data-add-task-day="${k}">+ Add task for this day</button></div></div>${k>todayKey()?'<div class="notice">Future habits are visible for planning, but cannot be completed until their date arrives.</div>':''}${habitRows(m.os)}</div>${overdue.length&&k===todayKey()?`<div class="panel"><div class="panel-head"><h3>Overdue</h3><span class="muted">Last ${Math.max(1,Math.round(Number(state.settings.catchupWindowDays)||7))} days · up to ${Math.max(1,Math.round(Number(state.settings.catchupMaxPerHabit)||2))} per habit · optional, to recover missed work in a period</span></div>${overdue.map(o=>`<div class="mini-row"><span>${esc(o.habit.name)} · ${fmtDate(o.date)}</span><span><button class="btn" data-catchup="${esc(o.id)}">Catch up</button> <button class="btn" data-add-catchup="${esc(o.id)}">Add</button> <button class="btn" data-dismiss-catchup="${esc(o.id)}">Dismiss</button></span></div>`).join('')}</div>`:''}</section>`
+  const k=state.selectedDate,m=metrics(k,k);
+  return `<section class="page day-page">${dayHeader(k)}${weekStrip(k)}${dayStatsCard(k,m)}${dayListPanel(k,m.os)}${k===todayKey()?catchupSection():''}</section>`;
  },
  habits(){return `<section class="page"><div class="page-head"><div><div class="eyebrow">DATABASE</div><h2>Habits, Tasks & Categories</h2><p class="muted">Habits and tasks are independent from schedules. Tasks are single-occurrence and share categories/scoring with habits, but have no streak of their own. Historical completion records retain their scoring snapshots.</p></div><div><button class="btn primary" data-new-habit>+ New habit</button><button class="btn primary" data-new-task>+ New task</button><button class="btn" data-new-cat>+ Category</button></div></div><div class="panel"><div class="panel-head"><h3>Habits</h3><span class="muted">${activeHabits().length} active</span></div><div class="table-wrap"><table><thead><tr><th>Habit</th><th>Category</th><th>XP</th><th>Duration</th><th>Schedule preview</th><th>Streak</th><th>Actions</th></tr></thead><tbody>${state.habits.filter(h=>!h.isTask).map(h=>{const c=cat(h.categoryId),s=habitStreak(h.id);return `<tr class="${h.active?'':'inactive'}"><td><b>${esc(h.name)}</b><div class="muted small">${esc(h.description||'')}</div></td><td>${categoryBadge(c)}</td><td>${h.baseXp}</td><td>${h.duration?h.duration+' min':'Untimed'}</td><td class="schedule-cell">${esc(schedulePreview(h.id))}</td><td>${h.streakEnabled?`${s.current} / best ${s.longest}`:'Off'}</td><td><button class="btn" data-edit-h="${h.id}">Edit</button> <button class="btn" data-sched="${h.id}">Schedules (${schedulesFor(h.id).length})</button> <button class="btn" data-streak="${h.id}">Streak rules</button> <button class="btn danger" data-del-h="${h.id}">Delete</button></td></tr>`}).join('')}</tbody></table></div></div><div class="panel"><div class="panel-head"><h3>Tasks</h3><span class="muted">${activeTasks().length} active</span></div><div class="table-wrap"><table><thead><tr><th>Task</th><th>Category</th><th>XP</th><th>Duration</th><th>Actions</th></tr></thead><tbody>${state.habits.filter(h=>h.isTask).map(h=>{const c=cat(h.categoryId);return `<tr class="${h.active?'':'inactive'}"><td><b>${esc(h.name)}</b><div class="muted small">${esc(h.description||'')}</div></td><td>${categoryBadge(c)}</td><td>${h.baseXp}</td><td>${h.duration?h.duration+' min':'Untimed'}</td><td><button class="btn" data-edit-t="${h.id}">Edit</button> <button class="btn danger" data-del-t="${h.id}">Delete</button></td></tr>`}).join('')||'<tr><td colspan="5" class="muted">No tasks yet - use "+ New task" above, or add one directly from a day.</td></tr>'}</tbody></table></div></div><div class="panel"><div class="panel-head"><h3>Categories</h3><span class="muted">Targets always total 100%. ${state.settings.autoEqual?'Auto Equal Balance is ON.':'The most recently added/edited category keeps its set target; the others rescale to fill the rest.'}</span></div>${categoryPieChart(activeCategories())}<div class="category-grid">${activeCategories().map(c=>`<div class="category-card" style="--cat:${esc(c.colour)}"><div class="cat-icon">${iconSvg(resolveCategoryIconId(c))}</div><div><b>${esc(c.name)}</b><div class="muted">${c.target}%</div></div><div class="grow"></div><button class="btn" data-edit-c="${c.id}">Edit</button><button class="btn danger" data-del-c="${c.id}">Delete</button></div>`).join('')}</div></div></section>`},
- calendar(){const base=parseDate(state.selectedDate),first=new Date(base.getFullYear(),base.getMonth(),1,12),last=new Date(base.getFullYear(),base.getMonth()+1,0,12),start=(state.settings.weekStartsMonday?((first.getDay()+6)%7):first.getDay()),days=[];for(let i=0;i<start;i++)days.push(null);for(let d=1;d<=last.getDate();d++)days.push(dateKey(new Date(base.getFullYear(),base.getMonth(),d,12)));return `<section class="page"><div class="page-head"><div><div class="eyebrow">HISTORY</div><h2>${monthName(state.selectedDate)}</h2><p class="muted">Select a day to open its full checklist. You can add one-off habits and tasks here too.</p></div><div class="date-nav"><button class="btn" data-month="-1">←</button><button class="btn" data-month="0">Current month</button><button class="btn" data-month="1">→</button></div></div><div class="calendar"><div class="calendar-head">${(state.settings.weekStartsMonday?['Mon','Tue','Wed','Thu','Fri','Sat','Sun']:['Sun','Mon','Tue','Wed','Thu','Fri','Sat']).map(x=>`<b>${x}</b>`).join('')}</div><div class="calendar-grid">${days.map(k=>k?(()=>{const m=metrics(k,k),p=dailyStrictProgress(k);const dots=[...new Set(m.os.map(o=>o.habit.categoryId))].map(id=>cat(id)).filter(Boolean).slice(0,6).map(c=>`<i class="cal-dot" style="--cat:${esc(c.colour)}"></i>`).join('');return `<button class="cal-day ${k===todayKey()?'today':''} ${k===state.selectedDate?'selected':''}" data-cal-date="${k}"><span>${parseDate(k).getDate()}</span><strong>${m.scheduled?Math.round(p)+'%':'·'}</strong><div class="cal-dots">${dots}</div><small>${m.xp?m.xp.toFixed(0)+' XP':''}</small></button>`})():'<div></div>').join('')}</div></div><div class="panel"><div class="panel-head"><h3>${fmtDate(state.selectedDate)}</h3><div><button class="btn" data-add-day="${state.selectedDate}">+ Add habit</button> <button class="btn" data-add-task-day="${state.selectedDate}">+ Add task</button></div></div>${habitRows(metrics(state.selectedDate,state.selectedDate).os)}</div></section>`},
+ calendar(){const base=parseDate(state.selectedDate),first=new Date(base.getFullYear(),base.getMonth(),1,12),last=new Date(base.getFullYear(),base.getMonth()+1,0,12),start=(state.settings.weekStartsMonday?((first.getDay()+6)%7):first.getDay()),days=[];for(let i=0;i<start;i++)days.push(null);for(let d=1;d<=last.getDate();d++)days.push(dateKey(new Date(base.getFullYear(),base.getMonth(),d,12)));return `<section class="page"><div class="page-head"><div><div class="eyebrow">HISTORY</div><h2>${monthName(state.selectedDate)}</h2><p class="muted">Select a day to open its full checklist. You can add one-off habits and tasks here too.</p></div><div class="date-nav"><button class="btn" data-month="-1">←</button><button class="btn" data-month="0">Current month</button><button class="btn" data-month="1">→</button></div></div><div class="calendar"><div class="calendar-head">${(state.settings.weekStartsMonday?['Mon','Tue','Wed','Thu','Fri','Sat','Sun']:['Sun','Mon','Tue','Wed','Thu','Fri','Sat']).map(x=>`<b>${x}</b>`).join('')}</div><div class="calendar-grid">${days.map(k=>k?(()=>{const m=metrics(k,k),p=dailyStrictProgress(k);const dots=[...new Set(m.os.map(o=>o.habit.categoryId))].map(id=>cat(id)).filter(Boolean).slice(0,6).map(c=>`<i class="cal-dot" style="--cat:${esc(c.colour)}"></i>`).join('');return `<button class="cal-day ${k===todayKey()?'today':''} ${k===state.selectedDate?'selected':''}" data-cal-date="${k}"><span>${parseDate(k).getDate()}</span><strong>${m.scheduled?Math.round(p)+'%':'·'}</strong><div class="cal-dots">${dots}</div><small>${m.xp?m.xp.toFixed(0)+' XP':''}</small></button>`})():'<div></div>').join('')}</div></div>${dayListPanel(state.selectedDate,metrics(state.selectedDate,state.selectedDate).os,esc(fmtDate(state.selectedDate)))}</section>`},
  analytics(){const a=state.analytics,range=a.range==='custom'?'week':a.range,{start,end}=periodBounds(range,state.selectedDate),m=metrics(start,end),dist=activityDistribution(m.cs);const totalPreXp=positiveCompletions(m.cs).reduce((n,x)=>n+Number(x.preXp||0),0);const unitRows=dist.map(c=>{const target=a.units==='xp'?totalPreXp*c.target/100:c.target;const actual=a.units==='xp'?positiveCompletions(m.cs).filter(x=>x.categoryId===c.id).reduce((n,x)=>n+Number(x.preXp||0),0):c.activity;return `<tr><td>${categoryBadge(c)}</td><td>${a.units==='xp'?target.toFixed(1)+' XP':target.toFixed(1)+'%'}</td><td>${a.units==='xp'?actual.toFixed(1)+' XP':actual.toFixed(1)+'%'}</td><td>${c.xpShare.toFixed(1)}%</td><td>${c.timeShare.toFixed(1)}%</td><td>${c.countShare.toFixed(1)}%</td></tr>`}).join('');const hist=trend(range);return `<section class="page"><div class="page-head"><div><div class="eyebrow">BEHAVIOURAL ANALYTICS</div><h2>Analytics</h2><p class="muted">Every chart is based on source completion records and scheduled occurrences.</p></div><div class="filters"><select data-analytics="range"><option value="day" ${a.range==='day'?'selected':''}>Today</option><option value="week" ${a.range==='week'?'selected':''}>This week</option><option value="last7" ${a.range==='last7'?'selected':''}>Last 7 days</option><option value="month" ${a.range==='month'?'selected':''}>This month</option><option value="last28" ${a.range==='last28'?'selected':''}>Last 28 days</option><option value="year" ${a.range==='year'?'selected':''}>This year</option><option value="last365" ${a.range==='last365'?'selected':''}>Last 12 months</option><option value="overall" ${a.range==='overall'?'selected':''}>Overall</option></select><select data-analytics="metric"><option value="xp" ${a.metric==='xp'?'selected':''}>XP</option><option value="balance" ${a.metric==='balance'?'selected':''}>Balance</option><option value="completion" ${a.metric==='completion'?'selected':''}>Completion</option><option value="time" ${a.metric==='time'?'selected':''}>Time</option></select></div></div><div class="grid five">${statCard('XP',(range==='overall'?lifetimeXp():periodXp(start,end)).toFixed(1))}${statCard('Balance',fmtScore(balanceScore(m.cs)))}${statCard('Strict Completion',Math.round(m.strictCompletion)+'%')}${statCard('Planned',fmtM(m.planned))}${statCard('Actual',fmtM(m.actual))}</div><div class="panel"><div class="panel-head"><h3>Trend</h3><span class="muted">${fmtDate(start)} → ${fmtDate(end)}</span></div><div class="bars">${hist.map(x=>`<div class="bar-col"><div class="bar-value">${x.value}</div><div class="bar" style="height:${Math.max(4,Math.min(180,x.height))}px"></div><span>${esc(x.label)}</span></div>`).join('')}</div></div><div class="panel"><div class="panel-head"><h3>Target vs Actual Category Distribution</h3><select data-cat-units><option value="percent" ${a.units!=='xp'?'selected':''}>%</option><option value="xp" ${a.units==='xp'?'selected':''}>XP</option></select></div>${targetActualPieCharts(dist,a.units,totalPreXp,m.cs)}<div class="table-wrap"><table><thead><tr><th>Category</th><th>Target</th><th>Actual activity</th><th>XP share</th><th>Time share</th><th>Completion share</th></tr></thead><tbody>${unitRows||'<tr><td colspan="6">No data yet.</td></tr>'}</tbody></table></div></div><div class="grid two"><div class="panel"><h3>Planned vs Actual by Category</h3>${categoryTimeRows(m.os,m.cs)}</div><div class="panel"><h3>Habit Performance</h3>${habitPerformance(m.os,m.cs)}</div></div><div class="panel"><h3>Additional Insights</h3><div class="insight-grid">${insights(m).map(x=>`<div class="insight"><b>${esc(x.title)}</b><p>${esc(x.text)}</p></div>`).join('')}</div></div></section>`},
  achievements(){
   const earned=new Set(state.userAchievements.map(x=>x.achievementId));
@@ -2035,10 +2142,17 @@ function bind(){
   window.__habitsMainDelegation=true;
   document.addEventListener('click',e=>{
    if($('moreSheet')&&!e.target.closest('#moreSheet,[data-more-nav]'))setMoreSheet(false);
+   if($('popover')&&!e.target.closest('#popover'))closePopover();
    const b=e.target.closest('button,[role="button"]');
    if(!b)return;
    const d=b.dataset;
+   if(b.closest('#popover'))closePopover();
    try{
+    if(d.quickToggle&&!onboarding){const [oid,dt]=d.quickToggle.split('|');quickToggle(oid,dt);return;}
+    if(d.rowMenu&&!onboarding){const [oid,dt]=d.rowMenu.split('|');rowMenu(b,oid,dt);return;}
+    if(d.catchupMenu&&!onboarding){catchupMenu(b,d.catchupMenu);return;}
+    if(d.addMenu&&!onboarding){openPopover(b,'Add to this day',[{icon:'list',label:'Add a habit',attr:`data-add-day="${esc(d.addMenu)}"`},{icon:'todo',label:'Add a task',attr:`data-add-task-day="${esc(d.addMenu)}"`}]);return;}
+    if(d.dismissHabitCatchups&&!onboarding){const ids=d.dismissHabitCatchups.split(','),before=(state.dismissedCatchups||[]).slice();state.dismissedCatchups=[...new Set([...before,...ids])];save();render();offerUndo('Dismissed.',()=>{state.dismissedCatchups=before});return;}
     if(d.moreNav!==undefined){setMoreSheet(!$('moreSheet'));return;}
     if(d.holidayInfo!==undefined||d.levelInfo!==undefined){const t=b.closest('[data-info-scope]')?.querySelector('.info-tip');if(t){t.hidden=!t.hidden;b.setAttribute('aria-expanded',String(!t.hidden))}return;}
     if(d.dashCollapse){const i=dashUi.collapsed.indexOf(d.dashCollapse);if(i>=0)dashUi.collapsed.splice(i,1);else dashUi.collapsed.push(d.dashCollapse);saveDashUi();render();return;}
@@ -2050,7 +2164,7 @@ function bind(){
     if(d.route2){state.route=d.route2;render();return;}
     if(d.date){state.selectedDate=d.date;state.route='day';render();return;}
     if(d.month){let dt=parseDate(state.selectedDate);dt.setDate(1);dt.setMonth(dt.getMonth()+Number(d.month));state.selectedDate=dateKey(dt);render();return;}
-    if(d.complete){const o=occurrences(state.selectedDate,state.selectedDate).find(x=>x.id===d.complete);if(o)completionModal(o);return;}
+    if(d.complete){const dt=d.date2||oDateFor(d.complete);const o=occurrences(dt,dt).find(x=>x.id===d.complete)||occurrences(state.selectedDate,state.selectedDate).find(x=>x.id===d.complete);if(o)completionModal(o);return;}
     if(d.newHabit!==undefined){habitForm();return;}
     if(d.newCat!==undefined){categoryForm();return;}
     if(d.editH){const h=habit(d.editH);if(h)habitForm(h);return;}
