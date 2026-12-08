@@ -71,6 +71,11 @@ const ICON_PATHS={
  left:'<path d="M15 6l-6 6 6 6"/>',
  right:'<path d="M9 6l6 6-6 6"/>',
  x:'<path d="M6 6l12 12M18 6L6 18"/>',
+ minus:'<path d="M5 12h14"/>',
+ note:'<path d="M5 4h10l4 4v12H5z"/><path d="M9 12h6M9 16h4"/>',
+ clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+ repeat:'<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 014-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 01-4 4H4"/>',
+ search:'<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>',
  calplus:'<rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/><path d="M12 13v4M10 15h4"/>'
 };
 const ICONS={dumbbell:'Exercise',heart:'Social',book:'Reading',edit:'Writing',briefcase:'Work',flame:'Energy',sun:'Morning',moon:'Evening',star:'Favourite',target:'Goal',leaf:'Nature',coffee:'Coffee',music:'Music',palette:'Creativity',users:'People',home:'Home',droplet:'Health',phone:'Calls',trophy:'Achievement',flag:'General'};
@@ -1120,12 +1125,28 @@ function setMoreSheet(open){
  if(el)return;
  document.body.insertAdjacentHTML('beforeend',`<div class="more-sheet" id="moreSheet" role="menu" aria-label="More pages">${MORE_ROUTES.map(([r,i,l])=>`<button role="menuitem" class="more-item${state.route===r?' active':''}" data-route="${r}">${iconSvg(i)}<span>${l}</span></button>`).join('')}</div>`);
 }
+// Text that doesn't fit its slot scrolls round in a loop (a ticker) instead of being cut off with "…".
+// Only elements marked data-marquee are measured, once per draw.
+function applyMarquees(){
+ for(const el of document.querySelectorAll('#main [data-marquee]')){
+  if(el.scrollWidth<=el.clientWidth+1)continue;
+  const t=el.textContent,w=el.scrollWidth;
+  el.classList.add('marq');el.setAttribute('aria-label',t);
+  el.innerHTML=`<span class="mq" style="--mq-dur:${Math.max(6,Math.round((w+28)/22))}s" aria-hidden="true"><span>${esc(t)}</span><span>${esc(t)}</span></span>`;
+ }
+}
 function syncMoreNav(){
  setMoreSheet(false);closePopover();
  const btn=document.querySelector('[data-more-nav]');
  if(btn)btn.classList.toggle('active',MORE_ROUTES.some(([r])=>r===state.route));
 }
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){if($('moreSheet'))setMoreSheet(false);if($('popover'))closePopover()}});
+document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches&&e.target.matches('[role="button"][tabindex="0"]')){e.preventDefault();e.target.click();return}if(e.key==='Escape'){if($('moreSheet'))setMoreSheet(false);if($('popover'))closePopover();else if(!$('modal').classList.contains('hidden'))closeModal()}});
+// Keep the "Time needed" quick chips in step with what's typed.
+document.addEventListener('input',e=>{if(e.target.matches&&e.target.matches('.item-form [name=duration]')){const v=e.target.value;e.target.closest('form').querySelectorAll('[data-set-dur]').forEach(b=>b.classList.toggle('on',b.dataset.setDur===v))}});
+// Swipe a sheet down by its header to close it.
+let sheetDrag=null;
+document.addEventListener('touchstart',e=>{const h=e.target.closest&&e.target.closest('.sheet .grab,.sheet .sh2');sheetDrag=h?e.touches[0].clientY:null},{passive:true});
+document.addEventListener('touchend',e=>{if(sheetDrag===null)return;const dy=e.changedTouches[0].clientY-sheetDrag;sheetDrag=null;if(dy>70)closeModal()},{passive:true});
 // Swipe the Day tab's week strip sideways to move a week back or forward.
 let wsSwipe=null;
 document.addEventListener('touchstart',e=>{wsSwipe=e.target.closest&&e.target.closest('.ws')?{x:e.touches[0].clientX,y:e.touches[0].clientY}:null},{passive:true});
@@ -1140,7 +1161,7 @@ function render(){
  if(outer){passCache=new Map();occIdxCache=null}
  renderPassDepth++;
  try{
-  ensureAchievementProgress();if(!views[state.route])state.route='dashboard';$('main').innerHTML=views[state.route]();document.querySelectorAll('[data-route]').forEach(b=>b.classList.toggle('active',b.dataset.route===state.route));syncMoreNav();bind();save();
+  ensureAchievementProgress();if(!views[state.route])state.route='dashboard';$('main').innerHTML=views[state.route]();document.querySelectorAll('[data-route]').forEach(b=>b.classList.toggle('active',b.dataset.route===state.route));syncMoreNav();if(state.route==='dashboard')applyMarquees();bind();save();
  }finally{
   renderPassDepth--;
   if(outer){passCache=null;occIdxCache=null}
@@ -1319,7 +1340,7 @@ function categoryBalanceSection(period,k){
   const a=Math.abs(diff),col=esc(c.colour);
   const bar=diff===0?'<span class="div-ontarget"></span>':`<span class="div-bar ${diff>0?'over':'under'}" style="--w:${(a/maxAbs*50).toFixed(1)}%;--c:${col}"></span>`;
   const lab=diff===0?'on target':`${diff>0?'+':'−'}${a} pts`;
-  return `<div class="div-row" title="${esc(c.name)}: actual ${c.activity.toFixed(1)}% · target ${c.target}%"><span class="cat-ic" style="--c:${col}">${iconSvg(resolveCategoryIconId(c))}</span><span class="div-name">${esc(c.name)}</span><div class="div-track"><span class="div-mid"></span>${bar}</div><span class="div-lab ${diff>0?'pos':diff<0?'neg':'zero'}">${lab}</span></div>`;
+  return `<div class="div-row" title="${esc(c.name)}: actual ${c.activity.toFixed(1)}% · target ${c.target}%"><span class="cat-ic" style="--c:${col}">${iconSvg(resolveCategoryIconId(c))}</span><span class="div-name" data-marquee>${esc(c.name)}</span><div class="div-track"><span class="div-mid"></span>${bar}</div><span class="div-lab ${diff>0?'pos':diff<0?'neg':'zero'}">${lab}</span></div>`;
  }).join('');
  return sec(`<div class="score-line">${scoreRing(score)}<div><b>${verdict}</b><div class="muted small">${summary}</div></div></div><div class="div-legend"><span>Behind target</span><span>Ahead of target</span></div>${body}<p class="muted small cb-foot">Points = actual share of your activity minus its target share.</p>`,`${score} / 100`);
 }
@@ -1444,12 +1465,13 @@ function rowXpHtml(o){
  if(x)return `<span class="lr-xp got" title="${esc(fmtXp(x.finalXp))} XP earned">+${fmtXp(x.finalXp)}</span>`;
  const p=scoreFor(o.habit,o.date,o.habit.duration||0),w=Math.abs(p.multiplier-1)>0.005,base=Number(o.habit.baseXp||0);
  const title=w?`${fmtXp(base)} XP × ${p.multiplier.toFixed(2)} dynamic weighting right now`:`${fmtXp(base)} XP`;
- return `<span class="lr-xp${w?(p.multiplier>1?' boost':' cut'):''}" title="${esc(title)}">${w?iconSvg('bolt'):''}${fmtXp(w?p.finalXp:base)}</span>`;
+ const up=p.multiplier>1;
+ return `<span class="lr-xp${w?(up?' boost':' cut'):''}" title="${esc(title)}">${w?`<span class="wt-arrow" aria-label="${up?'Boosted':'Reduced'} by dynamic weighting">${iconSvg(up?'up':'down')}</span>`:''}${fmtXp(w?p.finalXp:base)}</span>`;
 }
 function checklistRow(o,opts){
  const x=o.completion,c=cat(o.habit.categoryId),col=esc(c?.colour||'#94a3b8'),name=o.habit.name;
  const st=x?(Number(x.ratio)>=1?'done':'partial'):'pending',fut=o.date>todayKey(),ref=`${esc(o.id)}|${esc(o.date)}`;
- const label=st==='done'?`Mark ${name} not done`:st==='partial'?`${name} is ${Math.round(x.ratio*100)}% done: edit`:`Mark ${name} done`;
+ const label=st==='done'?`Mark ${name} not done`:st==='partial'?`${name} is ${Math.round(x.ratio*100)}% done: edit`:Number(o.habit.duration)>0?`Complete ${name} (enter the time)`:`Mark ${name} done`;
  const inner=st==='done'?`<span class="ck-in done">${iconSvg('tick')}</span>`:st==='partial'?`<span class="ck-in partial" style="--p:${clamp(Number(x.ratio)*100,0,100).toFixed(0)}%"></span>`:'<span class="ck-in"></span>';
  const check=`<button type="button" class="ck" data-quick-toggle="${ref}" aria-label="${esc(label)}"${fut?' disabled title="You can complete this on the day"':''}>${inner}</button>`;
  const meta=[o.schedule.time||'',o.habit.duration?`${o.habit.duration} min`:'',c?.name||''].filter(Boolean).map(esc).join(' · ')+(st==='partial'?` · ${Math.round(x.ratio*100)}%`:'')+(o.habit.isTask?' <span class="tsk">Task</span>':'');
@@ -1480,15 +1502,16 @@ function catchupSection(){
  for(const o of pool){if(!groups.has(o.habit.id))groups.set(o.habit.id,[]);groups.get(o.habit.id).push(o)}
  const windowDays=Math.max(1,Math.round(Number(state.settings.catchupWindowDays)||7)),maxPer=Math.max(1,Math.round(Number(state.settings.catchupMaxPerHabit)||2));
  return dashSection('catchup','Catch up',{summary:`${pool.length} missed`,actions:`<span class="od-count">${pool.length} missed</span><span class="grow"></span>`,cls:'catchup'},()=>{
-  const rows=[...groups.values()].map(list=>{const h=list[0].habit,c=cat(h.categoryId);return `<div class="od-row"><span class="cat-ic" style="--c:${esc(c?.colour||'#94a3b8')}">${habitIconSvg(h)}</span><div class="lr-main"><b>${esc(h.name)}</b><div class="d-chips">${list.map(o=>`<button type="button" class="d-chip" data-catchup-menu="${esc(o.id)}" aria-haspopup="menu" aria-label="${esc(h.name)}, missed ${esc(fmtDate(o.date))}">${shortDay(o.date)}</button>`).join('')}</div></div><button type="button" class="lr-more" data-dismiss-habit-catchups="${esc(list.map(o=>o.id).join(','))}" aria-label="Dismiss ${esc(h.name)}'s missed days" title="Dismiss these">${iconSvg('x')}</button></div>`}).join('');
-  return `${rows}<p class="muted small od-foot">Missed in the last ${windowDays} day${windowDays===1?'':'s'} (up to ${maxPer} per habit). Tap a date to catch up.</p>`;
+  const rows=[...groups.values()].map(list=>{const h=list[0].habit,c=cat(h.categoryId);return `<div class="od-row" role="button" tabindex="0" data-catchup-menu="${esc(list[0].id)}" aria-haspopup="menu" aria-label="${esc(h.name)}: missed ${list.map(o=>esc(fmtDate(o.date))).join(', ')}"><span class="cat-ic" style="--c:${esc(c?.colour||'#94a3b8')}">${habitIconSvg(h)}</span><div class="lr-main"><b>${esc(h.name)}</b><div class="d-chips">${list.map(o=>`<button type="button" class="d-chip" data-catchup-menu="${esc(o.id)}" tabindex="-1" aria-hidden="true">${shortDay(o.date)}</button>`).join('')}</div></div><span class="od-go">${iconSvg('more')}</span></div>`}).join('');
+  return `${rows}<p class="muted small od-foot">Missed in the last ${windowDays} day${windowDays===1?'':'s'} (up to ${maxPer} per habit). Tap one to catch up.</p>`;
  });
 }
 /* Popover menus (row ⋯, Add, catch-up dates). One at a time; closed by any outside tap, Escape or a redraw. */
 function closePopover(){const p=$('popover');if(p)p.remove()}
-function openPopover(anchor,title,items){
- closePopover();
- const html=`<div class="popover" id="popover" role="menu" aria-label="${esc(title)}"><div class="pop-t">${esc(title)}</div>${items.map(it=>`<button type="button" role="menuitem" class="pop-i${it.cls?' '+it.cls:''}" ${it.attr}>${iconSvg(it.icon)}<span>${esc(it.label)}</span></button>`).join('')}</div>`;
+let popAnchor=null;
+function openPopover(anchor,title,items,extra=''){
+ closePopover();popAnchor=anchor;
+ const html=`<div class="popover" id="popover" role="menu" aria-label="${esc(title)}"><div class="pop-t">${esc(title)}</div>${extra}${items.map(it=>`<button type="button" role="menuitem" class="pop-i${it.cls?' '+it.cls:''}" ${it.attr}>${iconSvg(it.icon)}<span>${esc(it.label)}</span></button>`).join('')}</div>`;
  document.body.insertAdjacentHTML('beforeend',html);
  const p=$('popover'),r=anchor.getBoundingClientRect(),w=p.offsetWidth,h=p.offsetHeight;
  const left=Math.max(8,Math.min(r.right-w,innerWidth-w-8));
@@ -1504,18 +1527,24 @@ function rowMenu(anchor,oid,date){
  openPopover(anchor,o.habit.name,items);
 }
 function catchupMenu(anchor,oid){
- const o=catchupPool().find(x=>x.id===oid);if(!o)return;
- openPopover(anchor,`${o.habit.name} · ${shortDay(o.date)}`,[
+ const pool=catchupPool(),o=pool.find(x=>x.id===oid);if(!o)return;
+ const list=pool.filter(x=>x.habit.id===o.habit.id);
+ const dates=list.length>1?`<div class="pop-dates" role="group" aria-label="Missed day">${list.map(x=>`<button type="button" class="d-chip${x.id===o.id?' on':''}" data-pop-catchup="${esc(x.id)}" aria-pressed="${x.id===o.id}">${shortDay(x.date)}</button>`).join('')}</div>`:'';
+ const items=[
   {icon:'check',label:`Mark done for ${shortDay(o.date)}`,attr:`data-catchup="${esc(o.id)}"`},
   {icon:'calplus',label:'Do it today instead',attr:`data-add-catchup="${esc(o.id)}"`},
-  {icon:'x',label:'Dismiss',attr:`data-dismiss-catchup="${esc(o.id)}"`,cls:'dim'}]);
+  {icon:'x',label:list.length>1?`Dismiss ${shortDay(o.date)}`:'Dismiss',attr:`data-dismiss-catchup="${esc(o.id)}"`,cls:'dim'}];
+ if(list.length>1)items.push({icon:'x',label:`Dismiss all ${list.length}`,attr:`data-dismiss-habit-catchups="${esc(list.map(x=>x.id).join(','))}"`,cls:'dim sep'});
+ openPopover(anchor,o.habit.name,items,dates);
 }
-// One-tap completion from the circle: completes at 100% (planned minutes as the actual time), or
-// marks a done item not done again. Either way an Undo restores exactly what was there before.
+// The circle: an untimed habit/task completes in one tap; a timed one opens the completion box so
+// the actual time can be entered. A done item is marked not done again in one tap. Undo restores
+// exactly what was there before.
 function quickToggle(oid,date){
  const o=occurrences(date,date).find(x=>x.id===oid);if(!o)return;
  if(o.date>todayKey())return;
  if(o.completion&&Number(o.completion.ratio)<1){completionModal(o);return}
+ if(!o.completion&&Number(o.habit.duration)>0){completionModal(o);return}
  const before=state.completions.slice();
  if(o.completion){revertCompletion(o);offerUndo(`${o.habit.name} marked not done.`,()=>{state.completions=before})}
  else{completeOccurrence(o,o.habit.duration||0,'',todayKey(),'SCHEDULED');offerUndo(`${o.habit.name} done.`,()=>{state.completions=before})}
@@ -1572,8 +1601,6 @@ function streakCard(def){const {current,longest}=computeStreak(def);const scopeL
 function modal(title,body){$('modal').className='modal';$('modal').innerHTML=`<div class="modal-box"><div class="modal-head"><h3>${esc(title)}</h3><button class="icon-btn" data-close>×</button></div><div>${body}</div></div>`}
 function closeModal(){$('modal').className='modal hidden';$('modal').innerHTML=''}
 function categoryOptions(selected=''){return state.categories.filter(c=>c.active).map(c=>`<option value="${c.id}" ${c.id===selected?'selected':''}>${esc(c.name)}</option>`).join('')}
-function habitForm(h=null,ctx=null){const is=h!==null;modal(is?'Edit Habit':'New Habit',`<form id="habit-form" class="form-grid"><input type="hidden" name="id" value="${is?h.id:''}">${ctx?.todoItemId?`<input type="hidden" name="todoItemId" value="${esc(ctx.todoItemId)}"><div class="full notice">Creating a habit from your To-do list. After saving, you'll choose how often it repeats.</div>`:''}<label>Name<input required name="name" value="${esc(h?.name||ctx?.name||'')}"></label><label>Category<select required name="categoryId">${categoryOptions(h?.categoryId)}</select></label><label>Base XP<input required type="number" min="0" step="0.1" name="baseXp" value="${h?.baseXp??20}"></label><label>Allocated duration (minutes)<input type="number" min="0" step="1" name="duration" value="${h?.duration??''}"><small>Leave blank for untimed habit.</small></label><label>Over-completion<input type="checkbox" name="over" ${h?.over!==false?'checked':''}></label><label>Maximum completion multiplier<input type="number" min="1" step="0.1" name="maxCompletion" value="${h?.maxCompletion||2}"><small>Applies only when over-completion is allowed.</small></label><label>Dynamic weighting<input type="checkbox" name="dynamic" ${h?.dynamic!==false?'checked':''}></label><label>Habit streak enabled<input type="checkbox" name="streakEnabled" ${h?.streakEnabled!==false?'checked':''}></label><label>Non-completion penalty<input type="checkbox" name="penaltyEnabled" ${h?.penaltyEnabled?'checked':''}></label><label>Penalty multiplier<input type="number" min="0" max="10" step="0.1" name="penaltyMultiplier" value="${h?.penaltyMultiplier??1}"><small>1.0 = negative the base XP. Applied only when enabled.</small></label><label class="full">Description<textarea name="description">${esc(h?.description||'')}</textarea></label>${iconPickerField(h?.icon,{allowInherit:true})}<div class="full modal-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save habit</button></div></form>`);}
-function taskForm(h=null,ctx=null){const is=h!==null;modal(is?'Edit Task':'New Task',`<form id="task-form" class="form-grid"><input type="hidden" name="id" value="${is?h.id:''}">${ctx?.todoItemId?`<input type="hidden" name="todoItemId" value="${esc(ctx.todoItemId)}">`:''}<label>Name<input required name="name" value="${esc(h?.name||ctx?.name||'')}"></label><label>Category<select required name="categoryId">${categoryOptions(h?.categoryId)}</select></label><label>Base XP<input required type="number" min="0" step="0.1" name="baseXp" value="${h?.baseXp??20}"></label><label>Allocated duration (minutes)<input type="number" min="0" step="1" name="duration" value="${h?.duration??''}"><small>Leave blank for untimed task.</small></label><label>Over-completion<input type="checkbox" name="over" ${h?.over!==false?'checked':''}></label><label>Maximum completion multiplier<input type="number" min="1" step="0.1" name="maxCompletion" value="${h?.maxCompletion||2}"><small>Applies only when over-completion is allowed.</small></label><label>Dynamic weighting<input type="checkbox" name="dynamic" ${h?.dynamic!==false?'checked':''}></label><label>Non-completion penalty<input type="checkbox" name="penaltyEnabled" ${h?.penaltyEnabled?'checked':''}></label><label>Penalty multiplier<input type="number" min="0" max="10" step="0.1" name="penaltyMultiplier" value="${h?.penaltyMultiplier??1}"><small>1.0 = negative the base XP. Applied only when enabled.</small></label><label class="full">Description<textarea name="description">${esc(h?.description||'')}</textarea></label>${iconPickerField(h?.icon,{allowInherit:true})}<div class="full notice">Tasks are one-off items you add to a specific day. They use the same XP, dynamic weighting and category-balance rules as habits, but have no recurring schedule and no streak of their own.</div><div class="full modal-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save task</button></div></form>`);}
 function deleteRecordModal(h){
  // Deleting the habit/task definition itself is a different, more deliberate action than removing
  // one occurrence (see purgePenaltiesFor/offerUndo above) - it's rare, and by default it must never
@@ -1587,11 +1614,83 @@ function deleteRecordModal(h){
 function categoryForm(c=null){const is=!!c;modal(is?'Edit Category':'New Category',`<form id="cat-form" class="form-grid"><input type="hidden" name="id" value="${is?c.id:''}"><label>Name<input required name="name" value="${esc(c?.name||'')}"></label><label>Target %<input required type="number" min="0" step="0.1" name="target" value="${c?.target??(state.settings.autoEqual?100/(activeCategories().length+1):10)}"></label><label>Colour<input type="color" name="colour" value="${c?.colour||'#2563eb'}"></label><label>Dynamic weighting<input type="checkbox" name="dynamic" ${c?.dynamic!==false?'checked':''}></label><label class="full">Description<textarea name="description">${esc(c?.description||'')}</textarea></label>${iconPickerField(c?.icon)}<div class="full"><div class="category-preview"><div class="pie" style="--p:${Math.min(100,categoryTotal(c?.id||'')+Number(c?.target||0))}%"></div><div><b>Current active target total</b><div>${categoryTotal(c?.id||'').toFixed(1)}% + ${Number(c?.target||0).toFixed(1)}% pending = ${(categoryTotal(c?.id||'')+Number(c?.target||0)).toFixed(1)}%</div><small>Targets are automatically normalised on save unless Auto Equal Balance is enabled.</small></div></div></div><div class="full modal-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save category</button></div></form>`)}
 function scheduleForm(hid,s=null){const is=!!s;modal(is?'Edit Schedule':'Add Schedule',`<form id="sched-form" class="form-grid"><input type="hidden" name="id" value="${is?s.id:''}"><input type="hidden" name="habitId" value="${hid}"><label>Recurrence<select id="recurrence" name="type"><option value="DAILY">Every day</option><option value="EVERY_X_DAYS">Every X days</option><option value="WEEKLY">Selected weekdays</option><option value="EVERY_X_WEEKS">Every X weeks</option><option value="MONTHLY">Monthly</option><option value="SPECIFIC_DATE">Specific date</option></select></label><label id="interval-wrap">Interval<input id="interval" type="number" min="1" name="interval" value="${s?.interval||1}"></label><label id="days-wrap" class="full">Days<div class="checks">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((x,i)=>`<label><input type="checkbox" name="days" value="${i}" ${(s?.days||[]).includes(i)?'checked':''}>${x}</label>`).join('')}</div></label><label id="dom-wrap">Day of month<input id="dayOfMonth" type="number" min="1" max="31" name="dayOfMonth" value="${s?.dayOfMonth||1}"></label><label id="specific-wrap">Specific date<input id="specificDate" type="date" name="specificDate" value="${s?.specificDate||''}"></label><label>Time (optional)<input type="time" name="time" value="${s?.time||''}"></label><label>Start date<input required type="date" name="start" value="${s?.start||todayKey()}"></label><label>End date<input type="date" name="end" value="${s?.end||''}"></label><div class="full notice">Only controls relevant to the selected recurrence will be used. A habit can have multiple independent schedules.</div><div class="full modal-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save schedule</button></div></form>`);$('recurrence').value=s?.type||'DAILY';updateScheduleFields();$('recurrence').addEventListener('change',updateScheduleFields)}
 function updateScheduleFields(){const t=$('recurrence')?.value;const show=(id,v)=>{const e=$(id);if(e)e.style.display=v?'':'none'};show('interval-wrap',['EVERY_X_DAYS','EVERY_X_WEEKS','MONTHLY'].includes(t));show('days-wrap',['WEEKLY','EVERY_X_WEEKS'].includes(t));show('dom-wrap',t==='MONTHLY');show('specific-wrap',t==='SPECIFIC_DATE');}
-function completionModal(o,catchup=false){const c=o.completion;const p=scoreFor(o.habit,o.date,o.habit.duration?o.habit.duration:0);modal(c?'Edit Completion':catchup?'Catch Up Habit':'Complete Habit',`<form id="complete-form" class="form-grid"><input type="hidden" name="oid" value="${o.id}"><input type="hidden" name="catchup" value="${catchup?'1':'0'}"><label>Habit<input disabled value="${esc(o.habit.name)}"></label><label>Scheduled date<input disabled value="${fmtDate(o.date)}"></label>${o.habit.duration?`<label>Actual time (minutes)<input required type="number" min="0" step="1" name="actual" value="${c?.actual??o.habit.duration}"></label>`:'<input type="hidden" name="actual" value="0"><div class="notice">Untimed habit: completion is 100% and no time entry is required.</div>'}<label class="full">Notes<textarea name="notes">${esc(c?.notes||'')}</textarea></label><div class="score-preview full" id="score-preview"></div><div class="full modal-actions">${c?'<button type="button" class="btn danger" data-revert>Mark incomplete</button>':''}<button type="button" class="btn" data-close>Cancel</button><button class="btn primary">${c?'Save changes':'Complete'}</button></div></form>`);const upd=()=>{const actual=Number(document.querySelector('#complete-form [name=actual]')?.value||0),s=scoreFor(o.habit,o.date,actual);$('score-preview').innerHTML=`<b>${Math.round(s.ratio*100)}% completion</b> · ${s.preXp.toFixed(1)} pre-weight XP · ${s.multiplier.toFixed(2)}× weighting · <strong>${s.finalXp.toFixed(1)} XP</strong>`};document.querySelector('#complete-form [name=actual]')?.addEventListener('input',upd);upd()}
-function addDayModal(date){modal(`Add Habit for ${fmtDate(date)}`,`<div class="tabs"><button class="btn" data-add-existing>Use existing habit</button><button class="btn" data-add-new-day>Create new habit</button></div><div id="day-add-content"><p class="muted">Existing habits are copied into this date with their current parameters but no schedule. You can optionally create a scheduled copy instead.</p><label>Existing habit<select id="existing-day-habit">${activeHabits().map(h=>`<option value="${h.id}">${esc(h.name)}</option>`).join('')}</select></label><label>Time (optional)<input id="day-time" type="time"></label><label><input id="day-with-schedule" type="checkbox"> Add with a schedule as well</label><div class="modal-actions"><button class="btn" data-close>Cancel</button><button class="btn primary" data-save-day-existing>Add to day</button></div></div>`)}
-function newDayHabitModal(date){modal(`New Habit for ${fmtDate(date)}`,`<form id="day-new-form" class="form-grid"><label>Name<input required name="name"></label><label>Category<select name="categoryId">${categoryOptions()}</select></label><label>Base XP<input type="number" min="0" step="0.1" name="baseXp" value="20"></label><label>Duration<input type="number" min="0" name="duration"><small>Leave blank for untimed.</small></label><label>Time<input type="time" name="time"></label><label>Over-completion<input type="checkbox" name="over" checked></label><label>Maximum completion multiplier<input type="number" min="1" step="0.1" name="maxCompletion" value="2"></label><label>Dynamic weighting<input type="checkbox" name="dynamic" checked></label><label>Habit streak enabled<input type="checkbox" name="streakEnabled" checked></label><label>Non-completion penalty<input type="checkbox" name="penaltyEnabled"></label><label>Penalty multiplier<input type="number" min="0" step="0.1" name="penaltyMultiplier" value="1"></label><label><input type="checkbox" name="makeSchedule"> Also create a recurring schedule</label><label class="full">Description<textarea name="description"></textarea></label>${iconPickerField(null,{allowInherit:true})}<div class="full notice">By default this creates a one-off entry for this day only. Tick the schedule box if you also want to create a normal recurring schedule.</div><div class="full modal-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Add habit</button></div></form>`)}
-function addTaskDayModal(date){modal(`Add Task for ${fmtDate(date)}`,`<div class="tabs"><button class="btn" data-add-existing-task>Use existing task</button><button class="btn" data-add-new-task-day>Create new task</button></div><div id="day-add-task-content"><p class="muted">Existing tasks are copied into this date with their current parameters. Tasks are single-occurrence, so nothing recurring is created.</p><label>Existing task<select id="existing-day-task">${activeTasks().map(h=>`<option value="${h.id}">${esc(h.name)}</option>`).join('')||'<option value="">No tasks yet - create one</option>'}</select></label><label>Time (optional)<input id="day-task-time" type="time"></label><div class="modal-actions"><button class="btn" data-close>Cancel</button><button class="btn primary" data-save-day-existing-task>Add to day</button></div></div>`)}
-function newDayTaskModal(date,ctx=null){modal(ctx?'Add to a day · New task':`New Task for ${fmtDate(date)}`,`<form id="day-new-task-form" class="form-grid">${ctx?`<input type="hidden" name="todoItemId" value="${esc(ctx.todoItemId||'')}">`:''}<label>Name<input required name="name" value="${esc(ctx?.name||'')}"></label>${ctx?`<label>Date<input required type="date" name="date" value="${esc(date)}"></label>`:''}<label>Category<select name="categoryId">${categoryOptions()}</select></label><label>Base XP<input type="number" min="0" step="0.1" name="baseXp" value="20"></label><label>Duration<input type="number" min="0" name="duration"><small>Leave blank for untimed.</small></label><label>Time<input type="time" name="time"></label><label>Over-completion<input type="checkbox" name="over" checked></label><label>Maximum completion multiplier<input type="number" min="1" step="0.1" name="maxCompletion" value="2"></label><label>Dynamic weighting<input type="checkbox" name="dynamic" checked></label><label>Non-completion penalty<input type="checkbox" name="penaltyEnabled"></label><label>Penalty multiplier<input type="number" min="0" step="0.1" name="penaltyMultiplier" value="1"></label><label class="full">Description<textarea name="description"></textarea></label>${iconPickerField(null,{allowInherit:true})}<div class="full notice">Tasks are single-occurrence: this creates the task in your task list and adds it to this day only.</div><div class="full modal-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Add task</button></div></form>`)}
+/* ---------------- Sheets: the Complete, Add and New boxes (v2.18) ----------------
+   On a phone these slide up from the bottom (swipe down or tap ✕ to close); on a computer they're a
+   centred box. Form ids and field names are unchanged, so saving works exactly as before. */
+function sheet(label,html){$('modal').className='modal sheet-modal';$('modal').innerHTML=`<div class="modal-box sheet" role="dialog" aria-modal="true" aria-label="${esc(label)}"><div class="grab" aria-hidden="true"></div>${html}</div>`;const f=$('modal').querySelector('.name-in,#pk-search,#complete-form input[type=number]');if(f&&matchMedia('(hover:hover)').matches)f.focus({preventScroll:true})}
+function sheetHead(title,sub='',iconHtml=''){return `<div class="sh2">${iconHtml}<div class="sh2-t"><h3>${esc(title)}</h3>${sub?`<small>${sub}</small>`:''}</div><button type="button" class="xbtn" data-close aria-label="Close">${iconSvg('x')}</button></div>`}
+// "Add a habit/task to a day" (A1): your list as tappable rows; the picked one shows its options.
+function addToDaySheet(date,kind){
+ const isTask=kind==='task',list=isTask?activeTasks():activeHabits(),word=isTask?'task':'habit',title=`Add a ${word} to ${shortDate(date)}`;
+ const rows=list.map(h=>{const c=cat(h.categoryId);return `<button type="button" class="pk" data-pick-item="${esc(h.id)}" data-pick-name="${esc(h.name)}" aria-pressed="false"><span class="cat-ic" style="--c:${esc(c?.colour||'#94a3b8')}">${habitIconSvg(h)}</span><span class="lr-main"><b>${esc(h.name)}</b><small>${h.duration?`${Number(h.duration)} min`:'Untimed'}${c?' · '+esc(c.name):''}</small></span><span class="pk-ck">${iconSvg('tick')}</span></button>`}).join('');
+ const opts=`<div class="pk-opts" id="pk-opts" hidden><label class="opt-row"><span>${iconSvg('clock')}Time <small>optional</small></span><input type="time" id="${isTask?'day-task-time':'day-time'}"></label>${isTask?'':`<label class="opt-row"><span>${iconSvg('repeat')}Repeat it from now on</span><input type="checkbox" class="sw-in" id="day-with-schedule"></label>`}</div>`;
+ const search=list.length>6?`<label class="search">${iconSvg('search')}<input type="search" id="pk-search" placeholder="Find a ${word}…" aria-label="Find a ${word}" autocomplete="off"></label>`:'';
+ sheet(title,`${sheetHead(title)}${search}<div class="pk-list" id="pk-list">${rows||`<p class="muted pk-empty">No ${word}s yet. Create one below.</p>`}</div>${opts}<button type="button" class="pk new" ${isTask?'data-add-new-task-day':'data-add-new-day'}>${iconSvg('plus')}<b>Create a new ${word}</b></button><input type="hidden" id="${isTask?'existing-day-task':'existing-day-habit'}" value="">${list.length?`<button type="button" class="btn primary bigbtn full" id="pk-add" ${isTask?'data-save-day-existing-task':'data-save-day-existing'} disabled>Choose a ${word}</button>`:''}`);
+ const q=$('pk-search');
+ if(q)q.addEventListener('input',()=>{const t=q.value.trim().toLowerCase();document.querySelectorAll('#pk-list .pk').forEach(b=>{b.hidden=!!t&&!b.textContent.toLowerCase().includes(t)});const o=$('pk-opts'),sel=document.querySelector('#pk-list .pk.sel');if(o&&sel)o.hidden=sel.hidden});
+}
+function pickItem(btn){
+ const list=$('pk-list');if(!list)return;
+ list.querySelectorAll('.pk').forEach(b=>{const on=b===btn;b.classList.toggle('sel',on);b.setAttribute('aria-pressed',String(on))});
+ const hidden=$('existing-day-habit')||$('existing-day-task');if(hidden)hidden.value=btn.dataset.pickItem;
+ const o=$('pk-opts');if(o){btn.after(o);o.hidden=false}
+ const add=$('pk-add');if(add){add.disabled=false;add.textContent=`Add ${btn.dataset.pickName}`}
+}
+function addDayModal(date){addToDaySheet(date,'habit')}
+function addTaskDayModal(date){addToDaySheet(date,'task')}
+// New/edit habit or task (N1): the everyday fields first, scoring switches folded under More options.
+function itemForm(o){
+ const h=o.h||null,isTask=o.kind==='task',cats=state.categories.filter(c=>c.active);
+ const selCat=(h&&cats.some(c=>c.id===h.categoryId))?h.categoryId:cats[0]?.id;
+ const sw=(name,label,sub,on,extra='')=>`<div class="opt-row tg"><label class="tg-l"><span><b>${label}</b><small>${sub}</small></span><input type="checkbox" class="sw-in" name="${name}" ${on?'checked':''}></label>${extra}</div>`;
+ const dur=h?.duration??'';
+ const catChips=cats.map(c=>`<label class="cchip" style="--c:${esc(c.colour)}"><input type="radio" name="categoryId" value="${esc(c.id)}" ${c.id===selCat?'checked':''} required>${iconSvg(resolveCategoryIconId(c))}<span>${esc(c.name)}</span></label>`).join('');
+ const when=o.day?`<div class="fld two">${o.dateField?`<label class="fld-l"><span class="fl">Day</span><input type="date" name="date" required value="${esc(o.day)}"></label>`:''}<label class="fld-l"><span class="fl">Time <small>optional</small></span><input type="time" name="time"></label></div>`:'';
+ const more=`<details class="more-d"${o.openMore?' open':''}><summary>More options</summary>
+${sw('dynamic','Dynamic weighting','Adjusts its XP to keep your categories balanced',h?h.dynamic!==false:true)}
+${isTask?'':sw('streakEnabled','Streak','Counts how many times in a row you do it',h?h.streakEnabled!==false:true)}
+${sw('over','Allow going over','Extra time earns extra XP, up to',h?h.over!==false:true,`<label class="mini-num"><input type="number" name="maxCompletion" min="1" step="0.1" value="${esc(h?.maxCompletion||2)}" aria-label="Maximum multiple"><span>×</span></label>`)}
+${sw('penaltyEnabled','Penalty if missed','Loses its base XP times',h?!!h.penaltyEnabled:false,`<label class="mini-num"><input type="number" name="penaltyMultiplier" min="0" max="10" step="0.1" value="${esc(h?.penaltyMultiplier??1)}" aria-label="Penalty multiple"><span>×</span></label>`)}
+${iconPickerField(h?.icon,{allowInherit:true})}
+<label class="fld-l full"><span class="fl">Description <small>optional</small></span><textarea name="description" rows="2">${esc(h?.description||'')}</textarea></label></details>`;
+ return `<form id="${o.formId}" class="item-form">${o.formId==='habit-form'||o.formId==='task-form'?`<input type="hidden" name="id" value="${h?esc(h.id):''}">`:''}${o.todoItemId?`<input type="hidden" name="todoItemId" value="${esc(o.todoItemId)}">`:''}${o.notice?`<div class="notice sh-notice">${esc(o.notice)}</div>`:''}
+<input class="name-in" required name="name" placeholder="${isTask?'What needs doing?':'Name your habit'}" aria-label="Name" autocomplete="off" value="${esc(h?.name||o.name||'')}">
+<div class="fld"><span class="fl">Category</span><div class="cchips" role="radiogroup" aria-label="Category">${catChips}</div></div>
+<div class="fld two"><div class="fld-l"><span class="fl" id="${o.formId}-xp">XP</span><div class="stp-s"><button type="button" data-num-step="baseXp:-5" aria-label="5 XP less">${iconSvg('minus')}</button><input type="number" name="baseXp" min="0" step="0.1" required value="${esc(h?.baseXp??20)}" aria-labelledby="${o.formId}-xp"><button type="button" data-num-step="baseXp:5" aria-label="5 XP more">${iconSvg('plus')}</button></div></div>
+<div class="fld-l"><span class="fl" id="${o.formId}-dur">Time needed</span><div class="dur-in"><input type="number" name="duration" min="0" step="1" placeholder="Untimed" value="${esc(dur)}" aria-labelledby="${o.formId}-dur"><span>min</span></div><div class="mchips">${['','15','30','60'].map(v=>`<button type="button" class="mchip${String(dur)===v?' on':''}" data-set-dur="${v}">${v||'None'}</button>`).join('')}</div></div></div>
+${when}${o.makeSchedule?`<div class="opt-row tg"><label class="tg-l"><span><b>Repeat it</b><small>Set up a schedule after adding</small></span><input type="checkbox" class="sw-in" name="makeSchedule"></label></div>`:''}${more}
+<button class="btn primary bigbtn full">${esc(o.submit)}</button></form>`;
+}
+function itemSheet(title,sub,o){sheet(title,`${sheetHead(title,sub)}${itemForm(o)}`)}
+function habitForm(h=null,ctx=null){itemSheet(h?'Edit habit':'New habit','',{formId:'habit-form',kind:'habit',h,todoItemId:ctx?.todoItemId,name:ctx?.name,submit:h?'Save changes':'Create habit',notice:ctx?.todoItemId?"Creating a habit from your To-do list. After saving, you'll choose how often it repeats.":''})}
+function taskForm(h=null,ctx=null){itemSheet(h?'Edit task':'New task',h?'':'A one-off: add it to a day when you need it',{formId:'task-form',kind:'task',h,todoItemId:ctx?.todoItemId,name:ctx?.name,submit:h?'Save changes':'Create task'})}
+function newDayHabitModal(date){itemSheet('New habit',`Adds it to ${esc(shortDate(date))}`,{formId:'day-new-form',kind:'habit',day:date,makeSchedule:true,submit:`Add to ${shortDate(date)}`})}
+function newDayTaskModal(date,ctx=null){itemSheet('New task',ctx?'Pick the day it\'s for':`Adds it to ${esc(shortDate(date))}`,{formId:'day-new-task-form',kind:'task',day:date,dateField:!!ctx,todoItemId:ctx?.todoItemId,name:ctx?.name,submit:ctx?'Add to day':`Add to ${shortDate(date)}`})}
+function completionModal(o,catchup=false){
+ const c=o.completion,h=o.habit,cc=cat(h.categoryId),timed=Number(h.duration)>0;
+ const title=c?`Edit: ${h.name}`:catchup?`Catch up: ${h.name}`:h.name;
+ const sub=[(catchup&&!c?'Missed ':'')+shortDate(o.date),o.schedule.time||'',timed?`planned ${h.duration} min`:'untimed'].filter(Boolean).map(esc).join(' · ');
+ const icon=`<span class="cat-ic" style="--c:${esc(cc?.colour||'#94a3b8')}">${habitIconSvg(h)}</span>`;
+ const val=c?(c.actual??h.duration):h.duration;
+ const time=timed?`<div class="lbl" id="cm-lbl">Time spent</div><div class="stepper"><button type="button" class="stp" data-time-step="-5" aria-label="5 minutes less">${iconSvg('minus')}</button><label class="stp-v"><input type="number" name="actual" inputmode="numeric" min="0" step="1" required value="${esc(val)}" data-planned="${Number(h.duration)}" aria-labelledby="cm-lbl"><span>min</span></label><button type="button" class="stp" data-time-step="5" aria-label="5 minutes more">${iconSvg('plus')}</button></div><div class="pchips c" role="group" aria-label="Multiples of the planned time">${[1,1.5,2,3,4].map(m=>`<button type="button" class="pchip" data-time-mult="${m}">${m}×</button>`).join('')}</div>`:'<input type="hidden" name="actual" value="0"><p class="cm-untimed">Untimed, so it counts as done in full.</p>';
+ const notes=`<details class="note-d"${c?.notes?' open':''}><summary>${iconSvg('note')}${c?.notes?'Note':'Add a note'}</summary><textarea name="notes" rows="3" placeholder="How did it go?">${esc(c?.notes||'')}</textarea></details>`;
+ const actions=c?`<div class="sh-actions"><button type="button" class="link-danger" data-revert>Mark not done</button><button class="btn primary bigbtn">Save</button></div>`:`<button class="btn primary bigbtn full" id="cm-submit">Complete</button>`;
+ sheet(title,`${sheetHead(title,sub,icon)}<form id="complete-form"><input type="hidden" name="oid" value="${esc(o.id)}"><input type="hidden" name="catchup" value="${catchup?'1':'0'}">${time}<div class="res" id="score-preview" aria-live="polite"></div>${notes}${actions}</form>`);
+ const inp=document.querySelector('#complete-form input[name=actual][type=number]');
+ const upd=()=>{
+  const actual=timed?Math.max(0,Number(inp.value)||0):0,s=scoreFor(h,o.date,actual),raw=timed?actual/Number(h.duration):1;
+  const w=Math.abs(s.multiplier-1)>0.005,up=s.multiplier>1;
+  const why=[];
+  if(w)why.push(`Dynamic weighting ${up?'boosts':'reduces'} it right now (${s.multiplier.toFixed(2)}×).`);
+  if(timed&&raw>s.ratio+1e-9)why.push(h.over===false?'Going over is off for this one, so it counts as 100%.':`XP is capped at ${Number(h.maxCompletion)}× for this one.`);
+  const pv=$('score-preview');if(!pv)return;
+  pv.innerHTML=`<div class="res-row"><div class="res-pct">${timed?`<b>${Math.round(raw*100)}%</b><span>of planned</span>`:'<b>100%</b>'}</div><div class="res-xp${w?(up?' boost':' cut'):''}">${w?`<span class="wt-arrow" aria-label="${up?'Boosted':'Reduced'} by dynamic weighting">${iconSvg(up?'up':'down')}</span>`:''}<b>+${fmtXp(s.finalXp)}</b><span>XP</span></div></div>${why.length?`<div class="res-why">${why.join(' ')}</div>`:''}`;
+  document.querySelectorAll('#complete-form [data-time-mult]').forEach(b=>b.classList.toggle('on',timed&&Math.abs(Number(b.dataset.timeMult)*Number(h.duration)-actual)<0.5));
+  const btn=$('cm-submit');if(btn)btn.textContent=`Complete · +${fmtXp(s.finalXp)} XP`;
+ };
+ if(inp)inp.addEventListener('input',upd);
+ upd();
+}
 function achievementModal(){modal('New Achievement',`<form id="ach-form" class="form-grid"><label>Name<input required name="name"></label><label>Rule<select name="type"><option value="XP">Lifetime XP</option><option value="COUNT_COMPLETIONS">Completed habits</option><option value="OVERALL_STREAK">Overall streak days</option><option value="CATEGORY_TIME">Category time minutes</option><option value="BALANCE_PERIOD">Current week Balance Score</option><option value="EVERY_CATEGORY">Every active category</option></select></label><label>Target<input required type="number" min="1" step="1" name="target" value="100"></label><label>Category<select name="categoryId"><option value="">N/A</option>${categoryOptions()}</select></label><label class="full">Description<textarea name="description"></textarea></label><div class="full modal-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Create achievement</button></div></form>`)}
 function streakDefModal(def){
  const is=!!def;
@@ -2150,7 +2249,8 @@ function bind(){
    try{
     if(d.quickToggle&&!onboarding){const [oid,dt]=d.quickToggle.split('|');quickToggle(oid,dt);return;}
     if(d.rowMenu&&!onboarding){const [oid,dt]=d.rowMenu.split('|');rowMenu(b,oid,dt);return;}
-    if(d.catchupMenu&&!onboarding){catchupMenu(b,d.catchupMenu);return;}
+    if(d.catchupMenu&&!onboarding){catchupMenu(b.closest('.od-row')||b,d.catchupMenu);return;}
+    if(d.popCatchup&&!onboarding){if(popAnchor&&document.body.contains(popAnchor))catchupMenu(popAnchor,d.popCatchup);return;}
     if(d.addMenu&&!onboarding){openPopover(b,'Add to this day',[{icon:'list',label:'Add a habit',attr:`data-add-day="${esc(d.addMenu)}"`},{icon:'todo',label:'Add a task',attr:`data-add-task-day="${esc(d.addMenu)}"`}]);return;}
     if(d.dismissHabitCatchups&&!onboarding){const ids=d.dismissHabitCatchups.split(','),before=(state.dismissedCatchups||[]).slice();state.dismissedCatchups=[...new Set([...before,...ids])];save();render();offerUndo('Dismissed.',()=>{state.dismissedCatchups=before});return;}
     if(d.moreNav!==undefined){setMoreSheet(!$('moreSheet'));return;}
@@ -2389,6 +2489,17 @@ function installModalDelegation(){
  document.addEventListener('click',e=>{
   const close=e.target.closest('[data-close]');
   if(close){e.preventDefault();closeModal();return;}
+  if(e.target===$('modal')&&$('modal').classList.contains('sheet-modal')){closeModal();return;}
+  const ts=e.target.closest('[data-time-step],[data-time-mult]');
+  if(ts){e.preventDefault();const inp=document.querySelector('#complete-form input[name=actual][type=number]');if(!inp)return;
+   inp.value=ts.dataset.timeStep!==undefined?Math.max(0,Math.round((Number(inp.value)||0)+Number(ts.dataset.timeStep))):Math.round(Number(inp.dataset.planned)*Number(ts.dataset.timeMult));
+   inp.dispatchEvent(new Event('input',{bubbles:true}));return;}
+  const ns=e.target.closest('[data-num-step]');
+  if(ns){e.preventDefault();const [name,step]=ns.dataset.numStep.split(':'),inp=ns.closest('form')?.querySelector(`[name="${name}"]`);if(inp){inp.value=Math.max(0,Math.round(((Number(inp.value)||0)+Number(step))*10)/10)}return;}
+  const sd=e.target.closest('[data-set-dur]');
+  if(sd){e.preventDefault();const f=sd.closest('form'),inp=f?.querySelector('[name=duration]');if(inp)inp.value=sd.dataset.setDur;f?.querySelectorAll('[data-set-dur]').forEach(b=>b.classList.toggle('on',b===sd));return;}
+  const pk=e.target.closest('[data-pick-item]');
+  if(pk){e.preventDefault();pickItem(pk);return;}
   const pickIcon=e.target.closest('[data-pick-icon]');
   if(pickIcon){
    e.preventDefault();
