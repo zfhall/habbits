@@ -72,6 +72,7 @@ const ICON_PATHS={
  right:'<path d="M9 6l6 6-6 6"/>',
  x:'<path d="M6 6l12 12M18 6L6 18"/>',
  minus:'<path d="M5 12h14"/>',
+ pause:'<path d="M9 5v14M15 5v14"/>',
  note:'<path d="M5 4h10l4 4v12H5z"/><path d="M9 12h6M9 16h4"/>',
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
  repeat:'<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 014-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 01-4 4H4"/>',
@@ -1135,12 +1136,35 @@ function applyMarquees(){
   el.innerHTML=`<span class="mq" style="--mq-dur:${Math.max(6,Math.round((w+28)/22))}s" aria-hidden="true"><span>${esc(t)}</span><span>${esc(t)}</span></span>`;
  }
 }
+// While holiday mode is on, the top bar turns light green and says so, on every page. Tapping the
+// label shows when it ends, with a button to end it now.
+function syncHolidayBar(){
+ const hol=onboarding?null:currentHoliday(),tag=$('holidayTag'),bar=document.querySelector('.topbar');
+ document.body.classList.toggle('on-holiday',!!hol);
+ if(!tag)return;
+ if(!hol){if(!tag.hidden){tag.hidden=true;tag.innerHTML=''}return}
+ const until=hol.end?`until ${shortDate(hol.end)}`:'';
+ const html=`<button type="button" class="hol-tag-btn" data-hol-tag aria-haspopup="menu" title="Holiday mode is on${until?' '+until:''}">${iconSvg('sun')}<span>Holiday mode${until?`<small> · ${esc(until)}</small>`:''}</span></button>`;
+ if(tag.innerHTML!==html)tag.innerHTML=html;
+ tag.hidden=false;
+}
 function syncMoreNav(){
  setMoreSheet(false);closePopover();
  const btn=document.querySelector('[data-more-nav]');
  if(btn)btn.classList.toggle('active',MORE_ROUTES.some(([r])=>r===state.route));
 }
 document.addEventListener('keydown',e=>{if((e.key==='Enter'||e.key===' ')&&e.target.matches&&e.target.matches('[role="button"][tabindex="0"]')){e.preventDefault();e.target.click();return}if(e.key==='Escape'){if($('moreSheet'))setMoreSheet(false);if($('popover'))closePopover();else if(!$('modal').classList.contains('hidden'))closeModal()}});
+// Habits tab and its sheets: live list search, schedule summary, category target preview, colours.
+document.addEventListener('input',e=>{const t=e.target;if(!t.matches)return;
+ if(t.matches('[data-list-search]')){const q=t.value.trim().toLowerCase(),panel=t.closest('.hlist');panel.querySelectorAll('.hr').forEach(r=>{r.hidden=!!q&&!r.textContent.toLowerCase().includes(q)});panel.querySelectorAll('[data-grp]').forEach(g=>{g.hidden=![...g.querySelectorAll('.hr')].some(r=>!r.hidden)});return}
+ if(t.closest&&t.closest('#sched-form')){updateSchedSheet();return}
+ if(t.matches('#cat-form [name=target]')){const v=Math.round(Number(t.value));t.value=v;const f=t.form;$('cf-tval').textContent=fmtPct(v);$('cf-prev').innerHTML=catPreviewText(f.id.value,v);return}
+ if(t.matches('[data-swatch-custom]')){const f=t.form;f.colour.value=t.value;f.querySelectorAll('[data-swatch]').forEach(x=>{x.classList.remove('on');x.setAttribute('aria-pressed','false')});return}
+});
+document.addEventListener('change',e=>{const t=e.target;if(!t.matches)return;
+ if(t.closest&&t.closest('#sched-form')){updateSchedSheet();return}
+ if(t.matches('[data-hp-streak]')){const h=habit(t.dataset.hpStreak);if(h){h.streakEnabled=t.checked;save();render();habitPage(h.id,'hp-streak')}}
+});
 // Keep the "Time needed" quick chips in step with what's typed.
 document.addEventListener('input',e=>{if(e.target.matches&&e.target.matches('.item-form [name=duration]')){const v=e.target.value;e.target.closest('form').querySelectorAll('[data-set-dur]').forEach(b=>b.classList.toggle('on',b.dataset.setDur===v))}});
 // Swipe a sheet down by its header to close it.
@@ -1152,7 +1176,7 @@ let wsSwipe=null;
 document.addEventListener('touchstart',e=>{wsSwipe=e.target.closest&&e.target.closest('.ws')?{x:e.touches[0].clientX,y:e.touches[0].clientY}:null},{passive:true});
 document.addEventListener('touchend',e=>{if(!wsSwipe)return;const t=e.changedTouches[0],dx=t.clientX-wsSwipe.x,dy=t.clientY-wsSwipe.y;wsSwipe=null;if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.5&&!onboarding&&state.route==='day'){state.selectedDate=addDays(state.selectedDate,dx<0?7:-7);render()}},{passive:true});
 function render(){
- if(onboarding){document.body.classList.add('onboarding');$('main').innerHTML=onboardingScreen();document.querySelectorAll('[data-route]').forEach(b=>b.classList.remove('active'));setMoreSheet(false);bind();return}
+ if(onboarding){document.body.classList.add('onboarding');$('main').innerHTML=onboardingScreen();document.querySelectorAll('[data-route]').forEach(b=>b.classList.remove('active'));setMoreSheet(false);syncHolidayBar();bind();return}
  document.body.classList.remove('onboarding');
  // Opens a render pass: streak results and the occurrence lookup index are cached for the duration
  // of this one draw only (see passMemo/occurrenceIndexes), then thrown away, so the next draw -
@@ -1161,7 +1185,7 @@ function render(){
  if(outer){passCache=new Map();occIdxCache=null}
  renderPassDepth++;
  try{
-  ensureAchievementProgress();if(!views[state.route])state.route='dashboard';$('main').innerHTML=views[state.route]();document.querySelectorAll('[data-route]').forEach(b=>b.classList.toggle('active',b.dataset.route===state.route));syncMoreNav();if(state.route==='dashboard')applyMarquees();bind();save();
+  ensureAchievementProgress();if(!views[state.route])state.route='dashboard';$('main').innerHTML=views[state.route]();document.querySelectorAll('[data-route]').forEach(b=>b.classList.toggle('active',b.dataset.route===state.route));syncMoreNav();syncHolidayBar();if(state.route==='dashboard')applyMarquees();bind();save();
  }finally{
   renderPassDepth--;
   if(outer){passCache=null;occIdxCache=null}
@@ -1551,6 +1575,147 @@ function quickToggle(oid,date){
  render();
  if(!o.completion)maybeAskTodoLink(o.habit);
 }
+/* ---------------- Habits tab (v2.19): Habits / Tasks / Categories switcher ---------------- */
+function habitsTabView(){
+ const tab=['habits','tasks','categories'].includes(dashUi.habitsTab)?dashUi.habitsTab:'habits';
+ const counts={habits:activeHabits().length,tasks:activeTasks().length,categories:activeCategories().length};
+ const seg=[['habits','Habits'],['tasks','Tasks'],['categories','Categories']].map(([k,l])=>`<button type="button" role="tab" class="${k===tab?'on':''}" aria-selected="${k===tab}" data-habits-tab="${k}">${l}<small>${counts[k]}</small></button>`).join('');
+ const body=tab==='tasks'?tasksListPanel():tab==='categories'?categoriesPanel():habitsListPanel();
+ return `<section class="page habits-page"><div class="hh"><h2>Habits</h2><span class="grow"></span><button class="new-btn" data-new-menu aria-haspopup="menu">${iconSvg('plus')}New</button></div><div class="seg4" role="tablist" aria-label="Show">${seg}</div>${body}</section>`;
+}
+function scheduleSummary(hid){const ss=schedulesFor(hid);if(!ss.length)return 'No schedule yet';return ss.map(s=>scheduleText(s).replace(' at ',' · ')).join(' · ')}
+function itemMeta(h,withCat){const c=cat(h.categoryId);return [h.duration?`${Number(h.duration)} min`:'Untimed',`${fmtXp(Number(h.baseXp||0))} XP`,withCat&&c?c.name:''].filter(Boolean).map(esc).join(' · ')}
+function streakFlame(h){if(!h.streakEnabled)return '';const s=habitStreak(h.id);return `<span class="fl-b${s.current?'':' off'}" title="Current streak ${s.current} · best ${s.longest}">${iconSvg('flame')}${s.current}</span>`}
+function habitListRow(h){
+ const c=cat(h.categoryId);
+ return `<div class="hr${h.active?'':' paused'}" role="button" tabindex="0" data-hp-open="${esc(h.id)}" aria-label="${esc(h.name)}: open"><span class="cat-ic" style="--c:${esc(c?.colour||'#94a3b8')}">${habitIconSvg(h)}</span><div class="lr-main"><b>${esc(h.name)}</b><small>${esc(scheduleSummary(h.id))}</small><small class="m2">${itemMeta(h,false)}</small></div>${h.active?streakFlame(h):'<span class="paused-tag">Paused</span>'}<button type="button" class="lr-more" data-habit-menu="${esc(h.id)}" aria-label="More options for ${esc(h.name)}" aria-haspopup="menu">${iconSvg('more')}</button></div>`;
+}
+function listSearch(placeholder,n){return n>8?`<label class="search sm">${iconSvg('search')}<input type="search" data-list-search placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}" autocomplete="off"></label>`:''}
+// H2: habits grouped under their category, in category order. Paused habits fold away at the end.
+function habitsListPanel(){
+ const all=state.habits.filter(h=>!h.isTask),act=all.filter(h=>h.active),paused=all.filter(h=>!h.active);
+ if(!all.length)return `<div class="panel tight"><div class="empty">No habits yet. Tap <b>+ New</b> to create your first one.</div></div>`;
+ const order=[...activeCategories(),...state.categories.filter(c=>!c.active)];
+ const groups=order.map(c=>[c,act.filter(h=>h.categoryId===c.id)]).filter(([,hs])=>hs.length);
+ const orphans=act.filter(h=>!order.some(c=>c.id===h.categoryId));
+ if(orphans.length)groups.push([{id:'',name:'No category',colour:'#94a3b8'},orphans]);
+ const grp=groups.map(([c,hs])=>`<div class="grp" data-grp><div class="grp-h"><i style="background:${esc(c.colour)}"></i>${esc(c.name)}<small>${hs.length}</small></div>${hs.map(habitListRow).join('')}</div>`).join('');
+ const shown=dashUi.collapsed.includes('paused:shown');
+ const pausedHtml=paused.length?`<button type="button" class="done-sep${shown?'':' folded'}" data-dash-collapse="paused:shown" aria-expanded="${shown}">${iconSvg('chev')}Paused · ${paused.length}</button>${shown?`<div class="grp" data-grp>${paused.map(habitListRow).join('')}</div>`:''}`:'';
+ return `<div class="panel tight hlist">${listSearch('Search habits',all.length)}${grp||'<div class="empty">All your habits are paused.</div>'}${pausedHtml}</div>`;
+}
+// Tasks: same rows; the second line says where each task stands. The calendar button adds it to today.
+function taskStatus(h){
+ const today=todayKey();
+ const ovs=state.overrides.filter(o=>o.habitId===h.id&&o.type==='ONE_OFF'&&!o.cancelled).map(o=>o.date).sort();
+ const done=state.completions.filter(c=>c.habitId===h.id&&c.completionKind!=='PENALTY'&&Number(c.ratio)>0).map(c=>c.date).sort();
+ const upcoming=ovs.filter(d=>d>=today&&!done.includes(d));
+ if(upcoming.length)return upcoming[0]===today?'On today':`On ${shortDate(upcoming[0])}`;
+ if(done.length)return `Done ${shortDate(done[done.length-1])}`;
+ if(ovs.length)return `Missed ${shortDate(ovs[ovs.length-1])}`;
+ return 'Not on a day yet';
+}
+function taskListRow(h){
+ const c=cat(h.categoryId);
+ return `<div class="hr${h.active?'':' paused'}" role="button" tabindex="0" data-edit-t="${esc(h.id)}" aria-label="${esc(h.name)}: edit"><span class="cat-ic" style="--c:${esc(c?.colour||'#94a3b8')}">${habitIconSvg(h)}</span><div class="lr-main"><b>${esc(h.name)}</b><small>${esc(taskStatus(h))}</small><small class="m2">${itemMeta(h,true)}</small></div><button type="button" class="today-btn" data-task-today="${esc(h.id)}" aria-label="Add ${esc(h.name)} to today" title="Add to today">${iconSvg('calplus')}</button><button type="button" class="lr-more" data-task-menu="${esc(h.id)}" aria-label="More options for ${esc(h.name)}" aria-haspopup="menu">${iconSvg('more')}</button></div>`;
+}
+function tasksListPanel(){
+ const list=state.habits.filter(h=>h.isTask&&h.active);
+ if(!list.length)return `<div class="panel tight"><div class="empty">No tasks yet. Tap <b>+ New</b>, or add one straight from a day or your To-do list.</div></div>`;
+ return `<div class="panel tight hlist">${listSearch('Search tasks',list.length)}${list.map(taskListRow).join('')}</div>`;
+}
+// C2: a ring of the targets, then one row per category.
+function categoriesPanel(){
+ const cs=activeCategories();
+ if(!cs.length)return `<div class="panel tight"><div class="empty">No categories yet. Tap <b>+ New</b> to add one.</div></div>`;
+ const r=40,circ=2*Math.PI*r,total=cs.reduce((n,c)=>n+Math.max(0,Number(c.target)||0),0)||1;let acc=0;
+ const segs=cs.map(c=>{const len=circ*Math.max(0,Number(c.target)||0)/total,gap=cs.length>1?1.5:0;const el=`<circle cx="50" cy="50" r="${r}" fill="none" stroke="${esc(c.colour)}" stroke-width="14" stroke-dasharray="${Math.max(0,len-gap).toFixed(2)} ${circ.toFixed(2)}" stroke-dashoffset="${(-acc).toFixed(2)}" transform="rotate(-90 50 50)"/>`;acc+=len;return el}).join('');
+ const uses=new Map();for(const h of state.habits)if(h.active)uses.set(h.categoryId,(uses.get(h.categoryId)||0)+1);
+ const rows=cs.map(c=>{const n=uses.get(c.id)||0;return `<div class="hr" role="button" tabindex="0" data-edit-c="${esc(c.id)}" aria-label="${esc(c.name)}, target ${c.target}%: edit"><span class="cat-ic" style="--c:${esc(c.colour)}">${iconSvg(resolveCategoryIconId(c))}</span><div class="lr-main"><b>${esc(c.name)}</b><small>${n} habit${n===1?'':'s'} or task${n===1?'':'s'}</small></div><b class="tgt">${fmtPct(c.target)}</b><span class="chev-r">${iconSvg('right')}</span></div>`}).join('');
+ return `<div class="panel tight"><div class="donut-row"><svg class="cat-donut" viewBox="0 0 100 100" role="img" aria-label="Category targets">${segs}<text x="50" y="49" text-anchor="middle" class="dt1">${cs.length}</text><text x="50" y="61" text-anchor="middle" class="dt2">AREAS</text></svg><p class="muted small">How you want your time and effort to split. Targets always add up to 100%${state.settings.autoEqual?'; Auto Equal Balance is on, so they\'re shared equally':''}.</p></div>${rows}</div>`;
+}
+function fmtPct(v){const r=Math.round(Number(v||0)*10)/10;return `${Number.isInteger(r)?r:r.toFixed(1)}%`}
+/* ---- Habit page: stats, schedules and streak settings in one sheet ---- */
+function habitPage(hid,focus){
+ const h=habit(hid);if(!h)return;
+ const c=cat(h.categoryId),k=todayKey(),st=habitStreak(h.id);
+ const os=occurrences(addDays(k,-29),k,h.id).filter(o=>o.date<k||o.completion),done=os.filter(occDone).length;
+ const rate=os.length?`${Math.round(done/os.length*100)}%`:'–';
+ const icon=`<span class="cat-ic" style="--c:${esc(c?.colour||'#94a3b8')}">${habitIconSvg(h)}</span>`;
+ const sub=[c?.name,h.duration?`${Number(h.duration)} min`:'Untimed',`${fmtXp(Number(h.baseXp||0))} XP`].filter(Boolean).map(esc).join(' · ')+(h.active?'':' · Paused');
+ const scheds=schedulesFor(h.id).map(s=>`<button type="button" class="srow" data-edit-s="${esc(s.id)}">${iconSvg('repeat')}<span class="lr-main"><b>${esc(scheduleText(s))}</b><small>${esc(`Since ${shortDate(s.start)}${s.end?` · until ${shortDate(s.end)}`:''}`)}</small></span><span class="chev-r">${iconSvg('right')}</span></button>`).join('')||'<p class="muted small hp-none">Not scheduled yet. It only appears on days you add it to.</p>';
+ const order=state.settings.weekStartsMonday?[1,2,3,4,5,6,0]:[0,1,2,3,4,5,6],names=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+ const ex=h.streakExemptDays||[];
+ const streakBody=h.streakEnabled?`<div class="dsub">Days that never break it</div><div class="wds">${order.map(i=>`<button type="button" class="wd${ex.includes(i)?' on':''}" data-hp-exempt-day="${h.id}|${i}" aria-pressed="${ex.includes(i)}" aria-label="${names[i]}">${names[i][0]}</button>`).join('')}</div><div class="chips2">${(h.streakExemptDates||[]).slice().sort().map(d=>`<span class="d-chip">${esc(shortDate(d))}<button type="button" data-del-streak-date="${h.id}|${d}" aria-label="Remove ${esc(fmtDate(d))}">${iconSvg('x')}</button></span>`).join('')}<span class="add-date"><input type="date" id="streak-exempt-date" aria-label="Date that never breaks the streak"><button type="button" class="add-chip" data-add-streak-date="${h.id}">${iconSvg('plus')}Date</button></span></div>`:'';
+ sheet(h.name,`${sheetHead(h.name,sub,icon)}<div class="dstats"><div><b>${iconSvg('flame','hi fl')}${st.current}</b><span>Streak</span></div><div><b>${st.longest}</b><span>Best</span></div><div><b>${rate}</b><span>Last 30 days</span></div></div>
+<div class="dsec" id="hp-sched"><div class="dsec-h">Schedule<span class="grow"></span><button type="button" class="link" data-add-s="${h.id}">${iconSvg('plus')}Add</button></div>${scheds}</div>
+<div class="dsec" id="hp-streak"><label class="dsec-h tg-row">Streak<span class="grow"></span><input type="checkbox" class="sw-in" data-hp-streak="${h.id}" ${h.streakEnabled?'checked':''} aria-label="Track a streak for this habit"></label>${streakBody}</div>
+<div class="dfoot"><button type="button" class="btn primary bigbtn" data-edit-h="${h.id}">${iconSvg('edit')}Edit details</button><span class="grow"></span><button type="button" class="link-dim2" data-hp-pause="${h.id}">${h.active?'Pause':'Resume'}</button><button type="button" class="link-danger" data-del-h="${h.id}">Delete</button></div>`);
+ if(focus){const el=$(focus);if(el)el.scrollIntoView({block:'nearest'})}
+}
+function scheduleManager(hid){habitPage(hid,'hp-sched')}
+function streakSettingsModal(hid){habitPage(hid,'hp-streak')}
+/* ---- Schedule sheet ---- */
+const SCHED_TYPES=[['DAILY','Daily'],['WEEKLY','Some days'],['EVERY_X_DAYS','Every X days'],['EVERY_X_WEEKS','Every X weeks'],['MONTHLY','Monthly'],['SPECIFIC_DATE','Once']];
+function scheduleForm(hid,s=null){
+ const h=habit(hid);if(!h)return;
+ const type=s?.type||'DAILY',order=state.settings.weekStartsMonday?[1,2,3,4,5,6,0]:[0,1,2,3,4,5,6],names=['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+ const days=s?.days||[];
+ const title=`${s?'Edit schedule':'New schedule'} · ${h.name}`;
+ // Opened from the habit's page? Then saving or deleting returns there; otherwise (e.g. straight after
+ // creating a habit from To-do) the sheet simply closes.
+ const m=$('modal'),back=!m.classList.contains('hidden')&&m.querySelector('.modal-box')?.getAttribute('aria-label')===h.name;
+ sheet(title,`${sheetHead(s?'Edit schedule':'New schedule',esc(h.name))}<form id="sched-form" class="item-form"><input type="hidden" name="id" value="${s?esc(s.id):''}"><input type="hidden" name="habitId" value="${esc(hid)}"><input type="hidden" name="back" value="${back?'1':''}">
+<div class="fld"><span class="fl">Repeats</span><div class="seg6" role="radiogroup" aria-label="Repeats">${SCHED_TYPES.map(([v,l])=>`<label><input type="radio" name="type" value="${v}" ${v===type?'checked':''}><span>${l}</span></label>`).join('')}</div></div>
+<div class="fld" data-sf="interval"><span class="fl">Every</span><div class="every"><div class="stp-s"><button type="button" data-num-step="interval:-1" aria-label="Fewer">${iconSvg('minus')}</button><input type="number" name="interval" min="1" step="1" value="${esc(s?.interval||2)}" aria-label="Interval"><button type="button" data-num-step="interval:1" aria-label="More">${iconSvg('plus')}</button></div><span class="every-u" id="sf-unit">days</span></div></div>
+<div class="fld" data-sf="days"><span class="fl">On</span><div class="wds big">${order.map(i=>`<label class="wd"><input type="checkbox" name="days" value="${i}" ${days.includes(i)?'checked':''} aria-label="${names[i]}"><span>${names[i][0]}</span></label>`).join('')}</div></div>
+<div class="fld" data-sf="dom"><label class="fld-l"><span class="fl">On day of the month</span><input type="number" name="dayOfMonth" min="1" max="31" value="${esc(s?.dayOfMonth||1)}" class="plain-num"></label></div>
+<div class="fld" data-sf="date"><label class="fld-l"><span class="fl">Date</span><input type="date" name="specificDate" value="${esc(s?.specificDate||todayKey())}"></label></div>
+<div class="fld two"><label class="fld-l"><span class="fl">Time <small>optional</small></span><input type="time" name="time" value="${esc(s?.time||'')}"></label><label class="fld-l" data-sf="start"><span class="fl">From</span><input type="date" name="start" required value="${esc(s?.start||todayKey())}"></label></div>
+<div class="fld" data-sf="end"><label class="fld-l"><span class="fl">Until <small>optional</small></span><input type="date" name="end" value="${esc(s?.end||'')}"></label></div>
+<div class="sum-line" id="sf-sum" aria-live="polite"></div>
+${s?`<div class="sh-actions"><button type="button" class="link-danger" data-del-s="${esc(s.id)}">Delete schedule</button><button class="btn primary bigbtn">Save</button></div>`:'<button class="btn primary bigbtn full">Add schedule</button>'}</form>`);
+ updateSchedSheet();
+}
+function updateSchedSheet(){
+ const f=$('sched-form');if(!f)return;
+ const t=f.querySelector('[name=type]:checked')?.value||'DAILY';
+ const show=(k,v)=>f.querySelectorAll(`[data-sf="${k}"]`).forEach(e=>e.hidden=!v);
+ show('interval',['EVERY_X_DAYS','EVERY_X_WEEKS','MONTHLY'].includes(t));show('days',['WEEKLY','EVERY_X_WEEKS'].includes(t));show('dom',t==='MONTHLY');show('date',t==='SPECIFIC_DATE');show('start',t!=='SPECIFIC_DATE');show('end',t!=='SPECIFIC_DATE');
+ const u=$('sf-unit');if(u)u.textContent=t==='EVERY_X_WEEKS'?'weeks':t==='MONTHLY'?'months':'days';
+ const v=n=>f.querySelector(`[name=${n}]`)?.value||'';
+ const tmp={type:t,interval:Number(v('interval'))||1,days:[...f.querySelectorAll('[name=days]:checked')].map(x=>Number(x.value)),dayOfMonth:Number(v('dayOfMonth'))||1,specificDate:v('specificDate'),time:v('time')};
+ let txt=(t==='WEEKLY'||t==='EVERY_X_WEEKS')&&!tmp.days.length?'Pick at least one day':scheduleText(tmp);
+ if(t!=='SPECIFIC_DATE'&&v('start'))txt+=`, from ${shortDate(v('start'))}`;
+ if(t!=='SPECIFIC_DATE'&&v('end'))txt+=` until ${shortDate(v('end'))}`;
+ const sum=$('sf-sum');if(sum)sum.innerHTML=`${iconSvg('repeat')}<span>${esc(txt)}</span>`;
+}
+/* ---- Category sheet ---- */
+const CAT_SWATCHES=['#2563eb','#7c3aed','#db2777','#dc2626','#ea580c','#d97706','#65a30d','#059669','#0891b2','#64748b'];
+function catPreviewText(id,target){
+ const cs=activeCategories(),others=cs.filter(c=>c.id!==id);
+ if(state.settings.autoEqual){const v=100/(others.length+(cs.some(c=>c.id===id)?1:1));return `Auto Equal Balance is on, so every category gets ${fmtPct(v)}.`}
+ if(!others.length)return 'This is your only category, so it gets 100%.';
+ const t=clamp(Number(target)||0,0,100),remain=100-t,prev=others.reduce((n,c)=>n+Number(c.target||0),0);
+ return 'Others become: '+others.map(c=>`${esc(c.name)} ${fmtPct(prev>0?Number(c.target||0)/prev*remain:remain/others.length)}`).join(' · ');
+}
+function categoryForm(c=null){
+ const is=!!c,auto=!!state.settings.autoEqual,target=c?.target??(auto?100/(activeCategories().length+1):10),col=c?.colour||CAT_SWATCHES.find(x=>!activeCategories().some(k=>k.colour===x))||'#2563eb';
+ const uses=c?state.habits.filter(h=>h.active&&h.categoryId===c.id).length:0;
+ const icon=is?`<span class="cat-ic" style="--c:${esc(col)}">${iconSvg(resolveCategoryIconId(c))}</span>`:'';
+ const sw=[...new Set([...CAT_SWATCHES,col])].map(x=>`<button type="button" class="swc${x.toLowerCase()===col.toLowerCase()?' on':''}" style="background:${esc(x)}" data-swatch="${esc(x)}" aria-label="Colour ${esc(x)}" aria-pressed="${x.toLowerCase()===col.toLowerCase()}"></button>`).join('');
+ sheet(is?c.name:'New category',`${sheetHead(is?c.name:'New category',is?`${uses} habit${uses===1?'':'s'} or task${uses===1?'':'s'}${c.description?' · '+esc(c.description):''}`:'',icon)}<form id="cat-form" class="item-form"><input type="hidden" name="id" value="${is?esc(c.id):''}"><input type="hidden" name="colour" value="${esc(col)}">
+${is?'':`<input class="name-in" required name="name" placeholder="Name the category" aria-label="Name" autocomplete="off">`}
+<div class="fld"><span class="fl">Target</span><div class="tval"><b id="cf-tval">${fmtPct(target)}</b></div><input type="range" class="trange" name="target" min="0" max="100" step="any" value="${esc(target)}" aria-label="Target percentage" ${auto?'disabled':''}><p class="muted small cf-prev" id="cf-prev">${catPreviewText(c?.id||'',target)}</p>${auto?`<input type="hidden" name="target" value="${esc(target)}">`:''}</div>
+<div class="fld"><span class="fl">Colour</span><div class="swrow">${sw}<label class="swc custom" title="Any colour"><input type="color" data-swatch-custom value="${esc(col)}" aria-label="Pick any colour">+</label></div></div>
+<div class="opt-row tg"><label class="tg-l"><span><b>Dynamic weighting</b><small>Adjust XP for this area to keep you balanced</small></span><input type="checkbox" class="sw-in" name="dynamic" ${c?.dynamic!==false?'checked':''}></label></div>
+<details class="more-d"${is?'':' open'}><summary>${is?'Name, icon &amp; description':'Icon &amp; description'}</summary>${is?`<label class="fld-l"><span class="fl">Name</span><input class="plain-in" required name="name" value="${esc(c.name)}" autocomplete="off"></label>`:''}${iconPickerField(c?.icon)}<label class="fld-l full"><span class="fl">Description <small>optional</small></span><textarea name="description" rows="2">${esc(c?.description||'')}</textarea></label></details>
+${is?`<div class="sh-actions"><button type="button" class="link-danger" data-del-c="${esc(c.id)}">Delete category</button><button class="btn primary bigbtn">Save</button></div>`:'<button class="btn primary bigbtn full">Create category</button>'}</form>`);
+}
+function addTaskToDaySheet(hid){
+ const h=habit(hid);if(!h)return;
+ sheet(`Add ${h.name} to a day`,`${sheetHead(`Add to a day`,esc(h.name))}<div class="fld two"><label class="fld-l"><span class="fl">Day</span><input type="date" id="tdd-date" value="${todayKey()}"></label><label class="fld-l"><span class="fl">Time <small>optional</small></span><input type="time" id="tdd-time"></label></div><button type="button" class="btn primary bigbtn full" data-task-day-save="${esc(hid)}">Add to day</button>`);
+}
 const views={
  todo(){return todoScreen()},
  dashboard(){
@@ -1576,7 +1741,7 @@ const views={
   const k=state.selectedDate,m=metrics(k,k);
   return `<section class="page day-page">${dayHeader(k)}${weekStrip(k)}${dayStatsCard(k,m)}${dayListPanel(k,m.os)}${k===todayKey()?catchupSection():''}</section>`;
  },
- habits(){return `<section class="page"><div class="page-head"><div><div class="eyebrow">DATABASE</div><h2>Habits, Tasks & Categories</h2><p class="muted">Habits and tasks are independent from schedules. Tasks are single-occurrence and share categories/scoring with habits, but have no streak of their own. Historical completion records retain their scoring snapshots.</p></div><div><button class="btn primary" data-new-habit>+ New habit</button><button class="btn primary" data-new-task>+ New task</button><button class="btn" data-new-cat>+ Category</button></div></div><div class="panel"><div class="panel-head"><h3>Habits</h3><span class="muted">${activeHabits().length} active</span></div><div class="table-wrap"><table><thead><tr><th>Habit</th><th>Category</th><th>XP</th><th>Duration</th><th>Schedule preview</th><th>Streak</th><th>Actions</th></tr></thead><tbody>${state.habits.filter(h=>!h.isTask).map(h=>{const c=cat(h.categoryId),s=habitStreak(h.id);return `<tr class="${h.active?'':'inactive'}"><td><b>${esc(h.name)}</b><div class="muted small">${esc(h.description||'')}</div></td><td>${categoryBadge(c)}</td><td>${h.baseXp}</td><td>${h.duration?h.duration+' min':'Untimed'}</td><td class="schedule-cell">${esc(schedulePreview(h.id))}</td><td>${h.streakEnabled?`${s.current} / best ${s.longest}`:'Off'}</td><td><button class="btn" data-edit-h="${h.id}">Edit</button> <button class="btn" data-sched="${h.id}">Schedules (${schedulesFor(h.id).length})</button> <button class="btn" data-streak="${h.id}">Streak rules</button> <button class="btn danger" data-del-h="${h.id}">Delete</button></td></tr>`}).join('')}</tbody></table></div></div><div class="panel"><div class="panel-head"><h3>Tasks</h3><span class="muted">${activeTasks().length} active</span></div><div class="table-wrap"><table><thead><tr><th>Task</th><th>Category</th><th>XP</th><th>Duration</th><th>Actions</th></tr></thead><tbody>${state.habits.filter(h=>h.isTask).map(h=>{const c=cat(h.categoryId);return `<tr class="${h.active?'':'inactive'}"><td><b>${esc(h.name)}</b><div class="muted small">${esc(h.description||'')}</div></td><td>${categoryBadge(c)}</td><td>${h.baseXp}</td><td>${h.duration?h.duration+' min':'Untimed'}</td><td><button class="btn" data-edit-t="${h.id}">Edit</button> <button class="btn danger" data-del-t="${h.id}">Delete</button></td></tr>`}).join('')||'<tr><td colspan="5" class="muted">No tasks yet - use "+ New task" above, or add one directly from a day.</td></tr>'}</tbody></table></div></div><div class="panel"><div class="panel-head"><h3>Categories</h3><span class="muted">Targets always total 100%. ${state.settings.autoEqual?'Auto Equal Balance is ON.':'The most recently added/edited category keeps its set target; the others rescale to fill the rest.'}</span></div>${categoryPieChart(activeCategories())}<div class="category-grid">${activeCategories().map(c=>`<div class="category-card" style="--cat:${esc(c.colour)}"><div class="cat-icon">${iconSvg(resolveCategoryIconId(c))}</div><div><b>${esc(c.name)}</b><div class="muted">${c.target}%</div></div><div class="grow"></div><button class="btn" data-edit-c="${c.id}">Edit</button><button class="btn danger" data-del-c="${c.id}">Delete</button></div>`).join('')}</div></div></section>`},
+ habits(){return habitsTabView()},
  calendar(){const base=parseDate(state.selectedDate),first=new Date(base.getFullYear(),base.getMonth(),1,12),last=new Date(base.getFullYear(),base.getMonth()+1,0,12),start=(state.settings.weekStartsMonday?((first.getDay()+6)%7):first.getDay()),days=[];for(let i=0;i<start;i++)days.push(null);for(let d=1;d<=last.getDate();d++)days.push(dateKey(new Date(base.getFullYear(),base.getMonth(),d,12)));return `<section class="page"><div class="page-head"><div><div class="eyebrow">HISTORY</div><h2>${monthName(state.selectedDate)}</h2><p class="muted">Select a day to open its full checklist. You can add one-off habits and tasks here too.</p></div><div class="date-nav"><button class="btn" data-month="-1">←</button><button class="btn" data-month="0">Current month</button><button class="btn" data-month="1">→</button></div></div><div class="calendar"><div class="calendar-head">${(state.settings.weekStartsMonday?['Mon','Tue','Wed','Thu','Fri','Sat','Sun']:['Sun','Mon','Tue','Wed','Thu','Fri','Sat']).map(x=>`<b>${x}</b>`).join('')}</div><div class="calendar-grid">${days.map(k=>k?(()=>{const m=metrics(k,k),p=dailyStrictProgress(k);const dots=[...new Set(m.os.map(o=>o.habit.categoryId))].map(id=>cat(id)).filter(Boolean).slice(0,6).map(c=>`<i class="cal-dot" style="--cat:${esc(c.colour)}"></i>`).join('');return `<button class="cal-day ${k===todayKey()?'today':''} ${k===state.selectedDate?'selected':''}" data-cal-date="${k}"><span>${parseDate(k).getDate()}</span><strong>${m.scheduled?Math.round(p)+'%':'·'}</strong><div class="cal-dots">${dots}</div><small>${m.xp?m.xp.toFixed(0)+' XP':''}</small></button>`})():'<div></div>').join('')}</div></div>${dayListPanel(state.selectedDate,metrics(state.selectedDate,state.selectedDate).os,esc(fmtDate(state.selectedDate)))}</section>`},
  analytics(){const a=state.analytics,range=a.range==='custom'?'week':a.range,{start,end}=periodBounds(range,state.selectedDate),m=metrics(start,end),dist=activityDistribution(m.cs);const totalPreXp=positiveCompletions(m.cs).reduce((n,x)=>n+Number(x.preXp||0),0);const unitRows=dist.map(c=>{const target=a.units==='xp'?totalPreXp*c.target/100:c.target;const actual=a.units==='xp'?positiveCompletions(m.cs).filter(x=>x.categoryId===c.id).reduce((n,x)=>n+Number(x.preXp||0),0):c.activity;return `<tr><td>${categoryBadge(c)}</td><td>${a.units==='xp'?target.toFixed(1)+' XP':target.toFixed(1)+'%'}</td><td>${a.units==='xp'?actual.toFixed(1)+' XP':actual.toFixed(1)+'%'}</td><td>${c.xpShare.toFixed(1)}%</td><td>${c.timeShare.toFixed(1)}%</td><td>${c.countShare.toFixed(1)}%</td></tr>`}).join('');const hist=trend(range);return `<section class="page"><div class="page-head"><div><div class="eyebrow">BEHAVIOURAL ANALYTICS</div><h2>Analytics</h2><p class="muted">Every chart is based on source completion records and scheduled occurrences.</p></div><div class="filters"><select data-analytics="range"><option value="day" ${a.range==='day'?'selected':''}>Today</option><option value="week" ${a.range==='week'?'selected':''}>This week</option><option value="last7" ${a.range==='last7'?'selected':''}>Last 7 days</option><option value="month" ${a.range==='month'?'selected':''}>This month</option><option value="last28" ${a.range==='last28'?'selected':''}>Last 28 days</option><option value="year" ${a.range==='year'?'selected':''}>This year</option><option value="last365" ${a.range==='last365'?'selected':''}>Last 12 months</option><option value="overall" ${a.range==='overall'?'selected':''}>Overall</option></select><select data-analytics="metric"><option value="xp" ${a.metric==='xp'?'selected':''}>XP</option><option value="balance" ${a.metric==='balance'?'selected':''}>Balance</option><option value="completion" ${a.metric==='completion'?'selected':''}>Completion</option><option value="time" ${a.metric==='time'?'selected':''}>Time</option></select></div></div><div class="grid five">${statCard('XP',(range==='overall'?lifetimeXp():periodXp(start,end)).toFixed(1))}${statCard('Balance',fmtScore(balanceScore(m.cs)))}${statCard('Strict Completion',Math.round(m.strictCompletion)+'%')}${statCard('Planned',fmtM(m.planned))}${statCard('Actual',fmtM(m.actual))}</div><div class="panel"><div class="panel-head"><h3>Trend</h3><span class="muted">${fmtDate(start)} → ${fmtDate(end)}</span></div><div class="bars">${hist.map(x=>`<div class="bar-col"><div class="bar-value">${x.value}</div><div class="bar" style="height:${Math.max(4,Math.min(180,x.height))}px"></div><span>${esc(x.label)}</span></div>`).join('')}</div></div><div class="panel"><div class="panel-head"><h3>Target vs Actual Category Distribution</h3><select data-cat-units><option value="percent" ${a.units!=='xp'?'selected':''}>%</option><option value="xp" ${a.units==='xp'?'selected':''}>XP</option></select></div>${targetActualPieCharts(dist,a.units,totalPreXp,m.cs)}<div class="table-wrap"><table><thead><tr><th>Category</th><th>Target</th><th>Actual activity</th><th>XP share</th><th>Time share</th><th>Completion share</th></tr></thead><tbody>${unitRows||'<tr><td colspan="6">No data yet.</td></tr>'}</tbody></table></div></div><div class="grid two"><div class="panel"><h3>Planned vs Actual by Category</h3>${categoryTimeRows(m.os,m.cs)}</div><div class="panel"><h3>Habit Performance</h3>${habitPerformance(m.os,m.cs)}</div></div><div class="panel"><h3>Additional Insights</h3><div class="insight-grid">${insights(m).map(x=>`<div class="insight"><b>${esc(x.title)}</b><p>${esc(x.text)}</p></div>`).join('')}</div></div></section>`},
  achievements(){
@@ -1611,13 +1776,11 @@ function deleteRecordModal(h){
  const kind=h.isTask?'task':'habit';
  modal(`Delete ${esc(h.name)}?`,`<p class="muted">This removes the ${kind}${h.isTask?'':' and its schedules'} from your ${kind} database. Historical completion records (earned XP, and any automatic non-completion penalties) are kept by default, so your past scores are never silently changed.</p><label style="display:flex;align-items:flex-start;gap:10px;margin:10px 0;font-weight:400"><input type="checkbox" id="purge-history-check" style="margin-top:3px;flex:none"><span>Also permanently delete this ${kind}'s completion history (earned XP and any automatic penalties). <b>This cannot be undone.</b></span></label><div class="modal-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn danger" data-confirm-del="${h.id}">Delete ${kind==='task'?'Task':'Habit'}</button></div>`);
 }
-function categoryForm(c=null){const is=!!c;modal(is?'Edit Category':'New Category',`<form id="cat-form" class="form-grid"><input type="hidden" name="id" value="${is?c.id:''}"><label>Name<input required name="name" value="${esc(c?.name||'')}"></label><label>Target %<input required type="number" min="0" step="0.1" name="target" value="${c?.target??(state.settings.autoEqual?100/(activeCategories().length+1):10)}"></label><label>Colour<input type="color" name="colour" value="${c?.colour||'#2563eb'}"></label><label>Dynamic weighting<input type="checkbox" name="dynamic" ${c?.dynamic!==false?'checked':''}></label><label class="full">Description<textarea name="description">${esc(c?.description||'')}</textarea></label>${iconPickerField(c?.icon)}<div class="full"><div class="category-preview"><div class="pie" style="--p:${Math.min(100,categoryTotal(c?.id||'')+Number(c?.target||0))}%"></div><div><b>Current active target total</b><div>${categoryTotal(c?.id||'').toFixed(1)}% + ${Number(c?.target||0).toFixed(1)}% pending = ${(categoryTotal(c?.id||'')+Number(c?.target||0)).toFixed(1)}%</div><small>Targets are automatically normalised on save unless Auto Equal Balance is enabled.</small></div></div></div><div class="full modal-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save category</button></div></form>`)}
-function scheduleForm(hid,s=null){const is=!!s;modal(is?'Edit Schedule':'Add Schedule',`<form id="sched-form" class="form-grid"><input type="hidden" name="id" value="${is?s.id:''}"><input type="hidden" name="habitId" value="${hid}"><label>Recurrence<select id="recurrence" name="type"><option value="DAILY">Every day</option><option value="EVERY_X_DAYS">Every X days</option><option value="WEEKLY">Selected weekdays</option><option value="EVERY_X_WEEKS">Every X weeks</option><option value="MONTHLY">Monthly</option><option value="SPECIFIC_DATE">Specific date</option></select></label><label id="interval-wrap">Interval<input id="interval" type="number" min="1" name="interval" value="${s?.interval||1}"></label><label id="days-wrap" class="full">Days<div class="checks">${['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map((x,i)=>`<label><input type="checkbox" name="days" value="${i}" ${(s?.days||[]).includes(i)?'checked':''}>${x}</label>`).join('')}</div></label><label id="dom-wrap">Day of month<input id="dayOfMonth" type="number" min="1" max="31" name="dayOfMonth" value="${s?.dayOfMonth||1}"></label><label id="specific-wrap">Specific date<input id="specificDate" type="date" name="specificDate" value="${s?.specificDate||''}"></label><label>Time (optional)<input type="time" name="time" value="${s?.time||''}"></label><label>Start date<input required type="date" name="start" value="${s?.start||todayKey()}"></label><label>End date<input type="date" name="end" value="${s?.end||''}"></label><div class="full notice">Only controls relevant to the selected recurrence will be used. A habit can have multiple independent schedules.</div><div class="full modal-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save schedule</button></div></form>`);$('recurrence').value=s?.type||'DAILY';updateScheduleFields();$('recurrence').addEventListener('change',updateScheduleFields)}
 function updateScheduleFields(){const t=$('recurrence')?.value;const show=(id,v)=>{const e=$(id);if(e)e.style.display=v?'':'none'};show('interval-wrap',['EVERY_X_DAYS','EVERY_X_WEEKS','MONTHLY'].includes(t));show('days-wrap',['WEEKLY','EVERY_X_WEEKS'].includes(t));show('dom-wrap',t==='MONTHLY');show('specific-wrap',t==='SPECIFIC_DATE');}
 /* ---------------- Sheets: the Complete, Add and New boxes (v2.18) ----------------
    On a phone these slide up from the bottom (swipe down or tap ✕ to close); on a computer they're a
    centred box. Form ids and field names are unchanged, so saving works exactly as before. */
-function sheet(label,html){$('modal').className='modal sheet-modal';$('modal').innerHTML=`<div class="modal-box sheet" role="dialog" aria-modal="true" aria-label="${esc(label)}"><div class="grab" aria-hidden="true"></div>${html}</div>`;const f=$('modal').querySelector('.name-in,#pk-search,#complete-form input[type=number]');if(f&&matchMedia('(hover:hover)').matches)f.focus({preventScroll:true})}
+function sheet(label,html){const m=$('modal'),prev=!m.classList.contains('hidden')&&m.classList.contains('sheet-modal')?m.querySelector('.modal-box'):null,same=prev&&prev.getAttribute('aria-label')===label,top=same?prev.scrollTop:0;m.className='modal sheet-modal';m.innerHTML=`<div class="modal-box sheet${same?' still':''}" role="dialog" aria-modal="true" aria-label="${esc(label)}"><div class="grab" aria-hidden="true"></div>${html}</div>`;if(same){m.querySelector('.modal-box').scrollTop=top;return}const f=$('modal').querySelector('.name-in,#pk-search,#complete-form input[type=number]');if(f&&matchMedia('(hover:hover)').matches)f.focus({preventScroll:true})}
 function sheetHead(title,sub='',iconHtml=''){return `<div class="sh2">${iconHtml}<div class="sh2-t"><h3>${esc(title)}</h3>${sub?`<small>${sub}</small>`:''}</div><button type="button" class="xbtn" data-close aria-label="Close">${iconSvg('x')}</button></div>`}
 // "Add a habit/task to a day" (A1): your list as tappable rows; the picked one shows its options.
 function addToDaySheet(date,kind){
@@ -2247,6 +2410,17 @@ function bind(){
    const d=b.dataset;
    if(b.closest('#popover'))closePopover();
    try{
+    if(d.holTag!==undefined&&!onboarding){const hol=currentHoliday();if(hol)openPopover(b,hol.end?`Holiday mode · until ${shortDate(hol.end)}`:'Holiday mode is on',[{icon:'x',label:'End holiday mode',attr:'data-toggle-holiday'}]);return;}
+    if(d.habitsTab&&!onboarding){dashUi.habitsTab=d.habitsTab;saveDashUi();render();return;}
+    if(d.newMenu!==undefined&&!onboarding){openPopover(b,'Create',[{icon:'list',label:'New habit',attr:'data-new-habit'},{icon:'todo',label:'New task',attr:'data-new-task'},{icon:'palette',label:'New category',attr:'data-new-cat'}]);return;}
+    if(d.habitMenu&&!onboarding){const h=habit(d.habitMenu);if(h)openPopover(b,h.name,[{icon:'edit',label:'Edit',attr:`data-edit-h="${esc(h.id)}"`},{icon:'repeat',label:'Schedules',attr:`data-sched="${esc(h.id)}"`},{icon:'flame',label:'Streak rules',attr:`data-streak="${esc(h.id)}"`},{icon:h.active?'pause':'repeat',label:h.active?'Pause':'Resume',attr:`data-hp-pause="${esc(h.id)}"`},{icon:'x',label:'Delete',attr:`data-del-h="${esc(h.id)}"`,cls:'danger'}]);return;}
+    if(d.taskMenu&&!onboarding){const h=habit(d.taskMenu);if(h)openPopover(b,h.name,[{icon:'calplus',label:'Add to a day…',attr:`data-task-day="${esc(h.id)}"`},{icon:'edit',label:'Edit',attr:`data-edit-t="${esc(h.id)}"`},{icon:'x',label:'Delete',attr:`data-del-t="${esc(h.id)}"`,cls:'danger'}]);return;}
+    if(d.hpOpen&&!onboarding){habitPage(d.hpOpen);return;}
+    if(d.taskToday&&!onboarding){const h=habit(d.taskToday);if(h){addOneOff(h.id,todayKey(),'');const ov=state.overrides[state.overrides.length-1];render();offerUndo(`Added ${h.name} to today.`,()=>{state.overrides=state.overrides.filter(x=>x.id!==ov.id)})}return;}
+    if(d.taskDay&&!onboarding){addTaskToDaySheet(d.taskDay);return;}
+    if(d.taskDaySave&&!onboarding){const h=habit(d.taskDaySave),dt=$('tdd-date')?.value;if(h&&dt){addOneOff(h.id,dt,$('tdd-time')?.value||'');const ov=state.overrides[state.overrides.length-1];closeModal();render();offerUndo(`Added ${h.name} to ${shortDate(dt)}.`,()=>{state.overrides=state.overrides.filter(x=>x.id!==ov.id)})}return;}
+    if(d.hpPause&&!onboarding){const h=habit(d.hpPause);if(h){const was=h.active;h.active=!was;save();render();if(!$('modal').classList.contains('hidden'))habitPage(h.id);offerUndo(`${was?'Paused':'Resumed'} ${h.name}.`,()=>{h.active=was})}return;}
+    if(d.hpExemptDay&&!onboarding){const [hid,day]=d.hpExemptDay.split('|'),h=habit(hid);if(h){const n=Number(day),ex=new Set(h.streakExemptDays||[]);ex.has(n)?ex.delete(n):ex.add(n);h.streakExemptDays=[...ex].sort();save();render();habitPage(hid)}return;}
     if(d.quickToggle&&!onboarding){const [oid,dt]=d.quickToggle.split('|');quickToggle(oid,dt);return;}
     if(d.rowMenu&&!onboarding){const [oid,dt]=d.rowMenu.split('|');rowMenu(b,oid,dt);return;}
     if(d.catchupMenu&&!onboarding){catchupMenu(b.closest('.od-row')||b,d.catchupMenu);return;}
@@ -2273,7 +2447,7 @@ function bind(){
     if(d.editT){const h=habit(d.editT);if(h)taskForm(h);return;}
     if(d.delT){const h=habit(d.delT);if(h)deleteRecordModal(h);return;}
     if(d.editC){const c=cat(d.editC);if(c)categoryForm(c);return;}
-    if(d.delC){const c=cat(d.delC);if(!c)return;const used=state.habits.filter(h=>h.categoryId===c.id&&h.active);if(confirm(`${used.length?used.length+' active habits/tasks use this category. ':''}Delete ${c.name}? Existing habits and tasks will be changed to Undefined. Historical completion records retain their original category.`)){state.habits.filter(h=>h.categoryId===c.id).forEach(h=>h.categoryId='undefined');c.active=false;normaliseTargets();save();render()}return;}
+    if(d.delC){const c=cat(d.delC);if(!c)return;const used=state.habits.filter(h=>h.categoryId===c.id&&h.active);if(confirm(`${used.length?used.length+' active habits/tasks use this category. ':''}Delete ${c.name}? Existing habits and tasks will be changed to Undefined. Historical completion records retain their original category.`)){state.habits.filter(h=>h.categoryId===c.id).forEach(h=>h.categoryId='undefined');c.active=false;normaliseTargets();save();closeModal();render()}return;}
     if(d.sched){scheduleManager(d.sched);return;}
     if(d.addDay){addDayModal(d.addDay);return;}
     if(d.addTaskDay){addTaskDayModal(d.addTaskDay);return;}
@@ -2375,11 +2549,11 @@ function bind(){
       // (removeSchedule, above) - deactivating a schedule here must behave identically, or a user
       // deleting a schedule from this management modal would see a stray penalty left behind that
       // the day-view path already knows to clean up.
+      const back=$('sched-form')?.querySelector('[name=back]')?.value==='1';
       const prevActive=sc.active,removedPenalties=purgePenaltiesForSchedule(sc.id),h=habit(sc.habitId),hid=sc.habitId;
       sc.active=false;save();
-      // Closes the Schedule Manager modal rather than leaving it open on a now-stale list, so its
-      // state can never drift from what Undo restores - same as the other removal paths below.
-      closeModal();render();
+      // Redraws the habit page so it never shows the removed schedule; Undo restores it there.
+      closeModal();render();if(back)habitPage(hid,'hp-sched');
       offerUndo(`Removed the recurring schedule for ${h?.name||'this habit'}.`,()=>{
        sc.active=prevActive;state.completions.push(...removedPenalties);save();scheduleManager(hid);
       });
@@ -2498,6 +2672,8 @@ function installModalDelegation(){
   if(ns){e.preventDefault();const [name,step]=ns.dataset.numStep.split(':'),inp=ns.closest('form')?.querySelector(`[name="${name}"]`);if(inp){inp.value=Math.max(0,Math.round(((Number(inp.value)||0)+Number(step))*10)/10)}return;}
   const sd=e.target.closest('[data-set-dur]');
   if(sd){e.preventDefault();const f=sd.closest('form'),inp=f?.querySelector('[name=duration]');if(inp)inp.value=sd.dataset.setDur;f?.querySelectorAll('[data-set-dur]').forEach(b=>b.classList.toggle('on',b===sd));return;}
+  const swb=e.target.closest('[data-swatch]');
+  if(swb){e.preventDefault();const f=swb.closest('form');f.colour.value=swb.dataset.swatch;f.querySelectorAll('[data-swatch]').forEach(x=>{const on=x===swb;x.classList.toggle('on',on);x.setAttribute('aria-pressed',String(on))});const cu=f.querySelector('[data-swatch-custom]');if(cu)cu.value=swb.dataset.swatch;return;}
   const pk=e.target.closest('[data-pick-item]');
   if(pk){e.preventDefault();pickItem(pk);return;}
   const pickIcon=e.target.closest('[data-pick-icon]');
@@ -2587,7 +2763,7 @@ function installModalDelegation(){
     const s={id:id||uid('s'),habitId:f.get('habitId'),type,interval:Number(f.get('interval')||1),days,dayOfMonth:Number(f.get('dayOfMonth')||1),specificDate:f.get('specificDate')||'',time:f.get('time')||'',start:f.get('start'),end:f.get('end'),active:true};
     if(!s.start)return alert('Choose a start date.');
     if(s.end&&s.end<s.start)return alert('End date must not be before start date.');
-    const old=id?state.schedules.find(x=>x.id===id):null;if(old)Object.assign(old,s);else state.schedules.push(s);save();closeModal();render();return;
+    const old=id?state.schedules.find(x=>x.id===id):null;if(old)Object.assign(old,s);else state.schedules.push(s);save();closeModal();render();if(f.get('back')==='1')habitPage(s.habitId,'hp-sched');return;
    }
    if(formId==='complete-form'){
     const oid=form.oid.value,o=occurrences(oDateFor(oid),oDateFor(oid)).find(x=>x.id===oid)||occurrences(state.selectedDate,state.selectedDate).find(x=>x.id===oid)||findOccurrenceGlobal(oid);
@@ -2634,21 +2810,6 @@ function installModalDelegation(){
 }
 function findOccurrenceGlobal(oid){for(let i=0;i<3650;i++){const k=addDays(todayKey(),-i);const o=occurrences(k,k).find(x=>x.id===oid);if(o)return o}for(let i=1;i<3650;i++){const k=addDays(todayKey(),i);const o=occurrences(k,k).find(x=>x.id===oid);if(o)return o}return null}
 function oDateFor(oid){const p=String(oid).split('_');return p.length>1&&/^\d{4}-\d{2}-\d{2}$/.test(p[p.length-1])?p[p.length-1]:state.selectedDate}
-function scheduleManager(hid){const h=habit(hid);modal(`Schedules · ${h.name}`,`<div class="panel compact">${schedulesFor(hid).map(s=>`<div class="mini-row"><span>${esc(scheduleText(s))}</span><span><button class="btn" data-edit-s="${s.id}">Edit</button> <button class="btn danger" data-del-s="${s.id}">Delete</button></span></div>`).join('')||'<div class="empty">No schedules.</div>'}</div><button class="btn primary" data-add-s="${hid}">+ Add schedule</button>`);}
-function streakSettingsModal(hid){
- const h=habit(hid);
- if(!h)return;
- const dayNames=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
- const s=habitStreak(hid);
- modal(`Streak Rules · ${esc(h.name)}`,`
-  <p class="muted">Current streak: <b>${s.current} day${s.current===1?'':'s'}</b> · Best: <b>${s.longest} day${s.longest===1?'':'s'}</b></p>
-  <div class="panel compact"><label><input type="checkbox" id="streak-enabled-toggle" ${h.streakEnabled!==false?'checked':''}> Habit streak enabled</label><p class="muted small" style="margin-bottom:0">When off, this habit's streak isn't tracked and it won't appear on the Dashboard's Streaks box or here.</p></div>
-  <p class="muted">Exempt days don't count as a miss and don't break or extend the streak, even when the habit is scheduled that day. Days the habit isn't scheduled on at all already never break the streak.</p>
-  <div class="panel compact"><h3>Exempt Weekdays</h3><div class="checks">${dayNames.map((x,i)=>`<label><input type="checkbox" data-streak-day="${i}" ${(h.streakExemptDays||[]).includes(i)?'checked':''}>${x}</label>`).join('')}</div><div class="modal-actions"><button class="btn primary" data-save-streak-days="${hid}">Save streak settings</button></div></div>
-  <div class="panel compact"><h3>Exempt Specific Dates</h3><label>Add exempt date<input id="streak-exempt-date" type="date"></label><button class="btn" data-add-streak-date="${hid}">+ Add exemption date</button><div class="mini-row-list">${(h.streakExemptDates||[]).slice().sort().map(d=>`<div class="mini-row"><span>${fmtDate(d)}</span><button class="btn danger" data-del-streak-date="${hid}|${d}">Remove</button></div>`).join('')||'<div class="empty">No exempt dates.</div>'}</div></div>
-  <div class="modal-actions"><button type="button" class="btn" data-close>Close</button></div>
- `);
-}
 function habitStreakCard(h){
  const s=habitStreak(h.id);
  const exCount=(h.streakExemptDates||[]).length;
