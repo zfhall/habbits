@@ -1555,7 +1555,7 @@ function openPopover(anchor,title,items,extra=''){
 }
 function rowMenu(anchor,oid,date){
  const o=occurrences(date,date).find(x=>x.id===oid);if(!o)return;
- const items=[{icon:o.completion?'edit':'check',label:o.completion?'Edit completion':'Complete with details',attr:`data-complete="${esc(o.id)}" data-date2="${esc(o.date)}"`}];
+ const items=o.date>todayKey()&&!o.completion?[]:[{icon:o.completion?'edit':'check',label:o.completion?'Edit completion':'Complete with details',attr:`data-complete="${esc(o.id)}" data-date2="${esc(o.date)}"`}];
  if(!o.completion)items.push({icon:'calplus',label:'Remove from this day…',attr:`data-remove-day="${esc(o.id)}|${esc(o.date)}"`});
  items.push({icon:o.habit.isTask?'todo':'list',label:o.habit.isTask?'Edit task':'Edit habit',attr:o.habit.isTask?`data-edit-t="${esc(o.habit.id)}"`:`data-edit-h="${esc(o.habit.id)}"`});
  openPopover(anchor,o.habit.name,items);
@@ -1946,6 +1946,93 @@ function analyticsView(){
  const recSec=anSection('an:records','Records',{summary:'All time',cls:'an-sec'},()=>anRecordsBody());
  return `<section class="page an-page"><div class="hh"><h2>Analytics</h2></div>${chips}${kpis}${trendSec}${insSec}${habSec}${conSec}${balSec}${timeSec}${recSec}</section>`;
 }
+/* ---------------- Calendar tab (v2.22): month of rings, month summary, the chosen day, coming up ---------------- */
+// Past days fill a ring with the share of their habits & tasks done (★ = everything); future days show a
+// dotted ring with a dot per planned item (a square for a one-off task); holiday days are soft green.
+let calUpDays=3; // Coming up shows 3 days, or 7 after "Show 7 days" (not saved)
+function calMonth(k){const d=parseDate(k),y=d.getFullYear(),m=d.getMonth();return {y,m,start:dateKey(new Date(y,m,1,12)),end:dateKey(new Date(y,m+1,0,12))}}
+function calDay(k,today){
+ const os=metrics(k,k).os,done=os.filter(occDone).length,fut=k>today;
+ return {k,os,fut,done,total:os.length,hol:isHoliday(k),pct:os.length?done/os.length*100:0,perfect:!fut&&os.length>0&&done===os.length,tasks:os.filter(o=>o.habit.isTask).length};
+}
+function calHeader(b,today){
+ const t=calMonth(today),diff=(b.y-t.y)*12+(b.m-t.m);
+ const sub=diff===-1?`${b.y} · last month`:diff===1?`${b.y} · next month`:String(b.y);
+ const jump=diff===0&&state.selectedDate===today?'':`<button class="pill-btn" data-cal-date="${today}">Today</button>`;
+ return `<div class="dhead cal-head"><div class="dhead-t"><h2>${MONTHS[b.m]}</h2><span class="muted">${sub}</span></div>${jump}<button class="icon-btn icon-only" data-month="-1" aria-label="Previous month" title="Previous month">${iconSvg('left')}</button><button class="icon-btn icon-only" data-month="1" aria-label="Next month" title="Next month">${iconSvg('right')}</button></div>`;
+}
+// H1: Done / XP / Perfect / Holiday for the month so far, and how far through the month we are.
+function calSummary(b,days,today){
+ const n=days.length,past=days.filter(d=>!d.fut),plural=(x,w)=>`${x}<small> ${w}${x===1?'':'s'}</small>`;
+ let cells,bar,cap;
+ if(!past.length){
+  const planned=days.reduce((s,d)=>s+(d.hol?0:d.total),0),tasks=days.reduce((s,d)=>s+(d.hol?0:d.tasks),0),hol=days.filter(d=>d.hol).length;
+  cells=[['Planned',String(planned)],['One-offs',String(tasks)],['Holiday',plural(hol,'day')]];bar=0;cap='Nothing to look back on yet';
+ }else{
+  const st=anStats(b.start,b.end<today?b.end:today),left=days.filter(d=>d.fut),holLeft=left.filter(d=>d.hol).length;
+  cells=[['Done',st.rate===null?'–':`${Math.round(st.rate)}<small>%</small>`],['XP',fmtXp(st.xp)],['Perfect',plural(past.filter(d=>d.perfect).length,'day')],['Holiday',plural(past.filter(d=>d.hol).length,'day')]];
+  bar=past.length/n*100;
+  cap=!left.length?(b.end<today?`Final totals for ${MONTHS[b.m]}`:'Last day of the month'):`So far this month · ${left.length} day${left.length===1?'':'s'} to go${holLeft?`, ${holLeft} of them on holiday`:''}`;
+ }
+ return `<div class="panel cal-sum"><div class="cs-strip" style="--n:${cells.length}">${cells.map(([l,v])=>`<div><span class="tri-lab">${l}</span><b>${v}</b></div>`).join('')}</div><div class="cs-bar" role="progressbar" aria-label="How far through the month" aria-valuemin="0" aria-valuemax="${n}" aria-valuenow="${past.length}"><span style="width:${bar.toFixed(1)}%"></span></div><p class="muted small cs-cap">${cap}</p></div>`;
+}
+function calCell(d,sel,today){
+ const n=parseDate(d.k).getDate(),on=d.k===sel,isT=d.k===today;
+ let cls='cal-c',ring,foot='',desc;
+ if(d.hol){cls+=' hol';ring=`<svg class="ws-ring" viewBox="0 0 64 64" aria-hidden="true"><circle class="cc-hol" cx="32" cy="32" r="28"/><text x="32" y="39.5" text-anchor="middle">${n}</text></svg>`;foot=iconSvg('sun');desc='holiday'}
+ else if(d.fut){cls+=' fut';ring=dayRing(0,n);const items=d.total-d.tasks;foot=d.total?`<span class="cc-dots">${'<b></b>'.repeat(Math.min(items,5))}${d.tasks?'<b class="t"></b>':''}</span>`:'';desc=d.total?`${d.total} planned`:'nothing planned'}
+ else{ring=dayRing(d.pct,n);if(d.perfect)cls+=' full';desc=d.total?`${d.done} of ${d.total} done`:'nothing scheduled'}
+ if(isT)foot='<span class="cc-today">Today</span>';
+ const star=d.perfect?`<span class="cc-star">${iconSvg('star')}</span>`:'';
+ return `<button type="button" class="${cls}${on?' on':''}${isT?' today':''}" data-cal-date="${d.k}" aria-label="${esc(fmtDate(d.k))}: ${desc}${d.perfect?', perfect day':''}"${on?' aria-current="date"':''}>${ring}${star}<span class="cc-foot">${foot}</span></button>`;
+}
+const CAL_LEGEND=`<div class="cal-leg" aria-hidden="true"><span><i class="lg-ring"></i>Done</span><span><i class="lg-star">${'★'}</i>Perfect</span><span><i class="lg-hol"></i>Holiday</span><span><i class="lg-dots"><b></b><b></b><b></b></i>Planned</span><span><i class="lg-task"></i>One-off task</span></div>`;
+function calPlannedRow(o){
+ const c=cat(o.habit.categoryId),col=esc(c?.colour||'#94a3b8'),ref=`${esc(o.id)}|${esc(o.date)}`,name=o.habit.name;
+ const meta=[o.habit.duration?`${o.habit.duration} min`:'',c?.name||''].filter(Boolean).map(esc).join(' · ')+(o.habit.isTask?' <span class="tsk">Task</span>':'');
+ return `<div class="lr planned"><span class="cd-time">${esc(o.schedule.time||'Any')}</span><span class="lr-body"><span class="cat-ic" style="--c:${col}">${habitIconSvg(o.habit)}</span><span class="lr-main"><b><span class="nm">${esc(name)}</span></b><small>${meta}</small></span><span class="lr-xp dim">${fmtXp(Number(o.habit.baseXp||0))}</span></span><button type="button" class="lr-more" data-row-menu="${ref}" aria-label="More options for ${esc(name)}" aria-haspopup="menu">${iconSvg('more')}</button></div>`;
+}
+const byOccTime=(a,b)=>(a.schedule.time||'99:99').localeCompare(b.schedule.time||'99:99')||a.habit.name.localeCompare(b.habit.name);
+// D1: the chosen day below the grid. Past days and today use the Day tab's rows; future days list what's planned.
+function calDayPanel(d,today){
+ const k=d.k,dt=parseDate(k),r=k===today?'Today':k===addDays(today,1)?'Tomorrow':k===addDays(today,-1)?'Yesterday':'';
+ const pill=r?`<span class="cd-pill">${r}</span>`:'';
+ let ic,sub,body,note='';
+ if(d.fut){
+  const xp=d.os.reduce((s,o)=>s+Number(o.habit.baseXp||0),0);
+  ic=`<span class="cd-ic${d.hol?' hol':''}">${iconSvg(d.hol?'sun':'cal')}</span>`;
+  sub=d.hol?'On holiday':d.total?`${d.total} planned · up to ${fmtXp(xp)} XP`:'Nothing planned yet';
+  body=d.total?`<div class="checklist">${d.os.slice().sort(byOccTime).map(calPlannedRow).join('')}</div>`:`<div class="empty">Nothing planned yet. Use Add to plan a one-off habit or task.</div>`;
+  if(d.total)note=`<p class="muted small cd-note">You can tick these off on the day. ⋯ lets you remove one from this day.</p>`;
+ }else{
+  const c=2*Math.PI*26,p=Math.min(d.pct,100);
+  ic=d.hol?`<span class="cd-ic hol">${iconSvg('sun')}</span>`:`<svg class="cd-ring" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="26" fill="none" stroke="#EFE6D3" stroke-width="7"/>${p>0?`<circle cx="32" cy="32" r="26" fill="none" stroke="#3E8E5F" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(c*p/100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 32 32)"/>`:''}<text x="32" y="37.5" text-anchor="middle">${Math.round(p)}%</text></svg>`;
+  sub=(d.hol?'On holiday · ':'')+(d.total?`${d.done} of ${d.total} done · ${fmtXp(periodXp(k,k))} XP`:'Nothing scheduled');
+  body=checklist(d.os,{menu:true,doneKey:'done:cal'});
+  if(d.hol&&d.total)note=`<p class="muted small cd-note">Holiday: nothing missed here counts against you.</p>`;
+ }
+ return `<div class="panel day-list cal-day-p"><div class="cd-h">${ic}<div class="cd-tt"><b>${WEEKDAYS[dt.getDay()]} ${dt.getDate()} ${MONTHS[dt.getMonth()].slice(0,3)}</b><small>${pill}${sub}</small></div><span class="grow"></span><button class="pill-btn add-btn" data-add-menu="${k}" aria-haspopup="menu">${iconSvg('plus')}Add</button></div>${body}${note}</div>`;
+}
+// U2: an agenda for the next few days, shown on the current month. Tap a day to open it.
+function calComingUp(today){
+ let out='';
+ for(let i=1;i<=calUpDays;i++){
+  const k=addDays(today,i),os=metrics(k,k).os.slice().sort(byOccTime),hol=isHoliday(k);
+  const rows=hol?`<span class="cu-r hol">${iconSvg('sun')}<span>On holiday</span></span>`:os.length?os.map(o=>{const c=cat(o.habit.categoryId);return `<span class="cu-r"><span class="cu-t">${esc(o.schedule.time||'Any')}</span><i style="background:${esc(c?.colour||'#94a3b8')}"></i><span class="cu-n">${esc(o.habit.name)}</span>${o.habit.isTask?'<span class="tsk">Task</span>':''}</span>`}).join(''):'<span class="cu-r none">Nothing planned</span>';
+  out+=`<button type="button" class="cu-d" data-cal-date="${k}" aria-label="Open ${esc(fmtDate(k))}"><span class="cu-h"><b>${i===1?`Tomorrow · ${shortDay(k)}`:shortDay(k)}</b><span class="grow"></span><small>${hol||!os.length?'':os.length}</small></span>${rows}</button>`;
+ }
+ return `<div class="panel cal-up"><div class="panel-head lh"><h3>Coming up</h3><span class="grow"></span><button type="button" class="pill-btn" data-cal-up>${calUpDays===3?'Show 7 days':'Show 3 days'}</button></div>${out}</div>`;
+}
+function calendarView(){
+ const today=todayKey(),sel=state.selectedDate,b=calMonth(sel),mon=!!state.settings.weekStartsMonday;
+ const first=parseDate(b.start).getDay(),lead=mon?(first+6)%7:first;
+ const days=[];for(let k=b.start;k<=b.end;k=addDays(k,1))days.push(calDay(k,today));
+ const heads=(mon?[1,2,3,4,5,6,0]:[0,1,2,3,4,5,6]).map(i=>`<span class="cg-h" aria-hidden="true">${WEEKDAYS[i][0]}</span>`).join('');
+ const grid=`<div class="panel cal-grid"><div class="cg" role="group" aria-label="${MONTHS[b.m]} ${b.y}">${heads}${'<span></span>'.repeat(lead)}${days.map(d=>calCell(d,sel,today)).join('')}</div>${CAL_LEGEND}</div>`;
+ const selD=days.find(d=>d.k===sel)||calDay(sel,today),cur=b.start===calMonth(today).start;
+ return `<section class="page cal-page">${calHeader(b,today)}${calSummary(b,days,today)}${grid}${calDayPanel(selD,today)}${cur?calComingUp(today):''}</section>`;
+}
+
 const views={
  todo(){return todoScreen()},
  dashboard(){
@@ -1972,7 +2059,7 @@ const views={
   return `<section class="page day-page">${dayHeader(k)}${weekStrip(k)}${dayStatsCard(k,m)}${dayListPanel(k,m.os)}${k===todayKey()?catchupSection():''}</section>`;
  },
  habits(){return habitsTabView()},
- calendar(){const base=parseDate(state.selectedDate),first=new Date(base.getFullYear(),base.getMonth(),1,12),last=new Date(base.getFullYear(),base.getMonth()+1,0,12),start=(state.settings.weekStartsMonday?((first.getDay()+6)%7):first.getDay()),days=[];for(let i=0;i<start;i++)days.push(null);for(let d=1;d<=last.getDate();d++)days.push(dateKey(new Date(base.getFullYear(),base.getMonth(),d,12)));return `<section class="page"><div class="page-head"><div><div class="eyebrow">HISTORY</div><h2>${monthName(state.selectedDate)}</h2><p class="muted">Select a day to open its full checklist. You can add one-off habits and tasks here too.</p></div><div class="date-nav"><button class="btn" data-month="-1">←</button><button class="btn" data-month="0">Current month</button><button class="btn" data-month="1">→</button></div></div><div class="calendar"><div class="calendar-head">${(state.settings.weekStartsMonday?['Mon','Tue','Wed','Thu','Fri','Sat','Sun']:['Sun','Mon','Tue','Wed','Thu','Fri','Sat']).map(x=>`<b>${x}</b>`).join('')}</div><div class="calendar-grid">${days.map(k=>k?(()=>{const m=metrics(k,k),p=dailyStrictProgress(k);const dots=[...new Set(m.os.map(o=>o.habit.categoryId))].map(id=>cat(id)).filter(Boolean).slice(0,6).map(c=>`<i class="cal-dot" style="--cat:${esc(c.colour)}"></i>`).join('');return `<button class="cal-day ${k===todayKey()?'today':''} ${k===state.selectedDate?'selected':''}" data-cal-date="${k}"><span>${parseDate(k).getDate()}</span><strong>${m.scheduled?Math.round(p)+'%':'·'}</strong><div class="cal-dots">${dots}</div><small>${m.xp?m.xp.toFixed(0)+' XP':''}</small></button>`})():'<div></div>').join('')}</div></div>${dayListPanel(state.selectedDate,metrics(state.selectedDate,state.selectedDate).os,esc(fmtDate(state.selectedDate)))}</section>`},
+ calendar(){return calendarView()},
  analytics(){return analyticsView()},
  achievements(){
   const earned=new Set(state.userAchievements.map(x=>x.achievementId));
@@ -2669,7 +2756,8 @@ function bind(){
     if(d.route){state.route=d.route;state.selectedDate=todayKey();render();return;}
     if(d.route2){state.route=d.route2;render();return;}
     if(d.date){state.selectedDate=d.date;state.route='day';render();return;}
-    if(d.month){let dt=parseDate(state.selectedDate);dt.setDate(1);dt.setMonth(dt.getMonth()+Number(d.month));state.selectedDate=dateKey(dt);render();return;}
+    if(d.month){let dt=parseDate(state.selectedDate);dt.setDate(1);dt.setMonth(dt.getMonth()+Number(d.month));const k=dateKey(dt),t=todayKey();state.selectedDate=k.slice(0,7)===t.slice(0,7)?t:k;render();return;}
+    if(d.calUp!==undefined){calUpDays=calUpDays===3?7:3;render();return;}
     if(d.complete){const dt=d.date2||oDateFor(d.complete);const o=occurrences(dt,dt).find(x=>x.id===d.complete)||occurrences(state.selectedDate,state.selectedDate).find(x=>x.id===d.complete);if(o)completionModal(o);return;}
     if(d.newHabit!==undefined){habitForm();return;}
     if(d.newCat!==undefined){categoryForm();return;}
