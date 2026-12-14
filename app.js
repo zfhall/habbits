@@ -73,6 +73,7 @@ const ICON_PATHS={
  x:'<path d="M6 6l12 12M18 6L6 18"/>',
  minus:'<path d="M5 12h14"/>',
  pause:'<path d="M9 5v14M15 5v14"/>',
+ award:'<circle cx="12" cy="9" r="6"/><path d="M8.5 14L7 21l5-3 5 3-1.5-7"/>',
  note:'<path d="M5 4h10l4 4v12H5z"/><path d="M9 12h6M9 16h4"/>',
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
  repeat:'<path d="M17 2l3 3-3 3"/><path d="M4 11V9a4 4 0 014-4h12"/><path d="M7 22l-3-3 3-3"/><path d="M20 13v2a4 4 0 01-4 4H4"/>',
@@ -831,7 +832,7 @@ let pendingUndo=null,undoTimer=null;
 function offerUndo(label,restoreFn){
  pendingUndo={label,restoreFn};
  clearTimeout(undoTimer);
- undoTimer=setTimeout(()=>{pendingUndo=null;renderUndoBanner();},8000);
+ undoTimer=setTimeout(()=>{pendingUndo=null;renderUndoBanner();},typeof UNDO_MS==='number'?UNDO_MS:8000);
  renderUndoBanner();
 }
 function renderUndoBanner(){
@@ -1162,6 +1163,7 @@ document.addEventListener('input',e=>{const t=e.target;if(!t.matches)return;
  if(t.matches('[data-swatch-custom]')){const f=t.form;f.colour.value=t.value;f.querySelectorAll('[data-swatch]').forEach(x=>{x.classList.remove('on');x.setAttribute('aria-pressed','false')});return}
 });
 document.addEventListener('change',e=>{const t=e.target;if(!t.matches)return;
+ if(t.matches('[data-sound-toggle]')){dashUi.sound=t.checked;saveDashUi();if(t.checked)rewardFeedback();return}
  if(t.closest&&t.closest('#sched-form')){updateSchedSheet();return}
  if(t.matches('[data-hp-streak]')){const h=habit(t.dataset.hpStreak);if(h){h.streakEnabled=t.checked;save();render();habitPage(h.id,'hp-streak')}}
 });
@@ -1240,7 +1242,13 @@ function targetActualPieCharts(cats,units,totalPreXp,cs){
 function removeDayModal(oid,date){
  const o=occurrences(date,date).find(x=>x.id===oid);
  if(!o)return;
- modal(`Remove ${esc(o.habit.name)}?`,`<p class="muted">${esc(o.habit.name)} is scheduled via a recurring schedule (${esc(scheduleText(o.schedule))}). You can skip it just for ${esc(fmtDate(o.date))} and keep the recurring schedule for every other day, or remove the whole recurring schedule so it stops being scheduled from now on. Either way this never deletes the habit itself or any existing completion history.</p><div class="modal-actions"><button type="button" class="btn" data-close>Cancel</button><button class="btn" data-remove-day-only="${esc(oid)}|${esc(date)}">Just skip this day</button><button class="btn danger" data-remove-schedule="${esc(oid)}|${esc(date)}">Remove entire schedule</button></div>`);
+ const c=cat(o.habit.categoryId),oneOff=o.schedule.type==='ONE_OFF',ref=`${esc(oid)}|${esc(date)}`;
+ const icon=`<span class="cat-ic" style="--c:${esc(c?.colour||'#94a3b8')}">${habitIconSvg(o.habit)}</span>`;
+ const opt=(attr,ic,title,sub,cls='')=>`<button type="button" class="rm-opt${cls}" ${attr}><span class="rm-ic">${iconSvg(ic)}</span><span class="lr-main"><b>${esc(title)}</b><small>${esc(sub)}</small></span></button>`;
+ const body=oneOff?opt(`data-remove-oneoff="${ref}"`,'x',`Remove from ${shortDate(date)}`,`It was only added to this day. The ${o.habit.isTask?'task':'habit'} itself stays.`)
+  :opt(`data-remove-day-only="${ref}"`,'cal','Skip just this day',`It stays on every other day (${scheduleText(o.schedule)}).`)+opt(`data-remove-schedule="${ref}"`,'repeat','Stop repeating it',`Removes this schedule from today on. Past days and history are kept, and the habit stays.`,' danger');
+ const title=`Remove ${o.habit.name}?`;
+ sheet(title,`${sheetHead(title,esc(`${shortDate(date)}${oneOff?' · added to this day':' · '+scheduleText(o.schedule)}`),icon)}<div class="rm-list">${body}</div><button type="button" class="btn bigbtn full ghost-btn" data-close>Cancel</button>`);
 }
 
 const DASH_SECTIONS=[
@@ -1500,17 +1508,19 @@ function checklistRow(o,opts){
  const check=`<button type="button" class="ck" data-quick-toggle="${ref}" aria-label="${esc(label)}"${fut?' disabled title="You can complete this on the day"':''}>${inner}</button>`;
  const meta=[o.schedule.time||'',o.habit.duration?`${o.habit.duration} min`:'',c?.name||''].filter(Boolean).map(esc).join(' · ')+(st==='partial'?` · ${Math.round(x.ratio*100)}%`:'')+(o.habit.isTask?' <span class="tsk">Task</span>':'');
  const more=opts.menu?`<button type="button" class="lr-more" data-row-menu="${ref}" aria-label="More options for ${esc(name)}" aria-haspopup="menu">${iconSvg('more')}</button>`:'';
- return `<div class="lr ${st}">${check}<button type="button" class="lr-body" data-complete="${esc(o.id)}" data-date2="${esc(o.date)}" aria-label="${esc(name)}: ${x?'edit completion':'complete with details'}"><span class="cat-ic" style="--c:${col}">${habitIconSvg(o.habit)}</span><span class="lr-main"><b>${esc(name)}</b><small>${meta}</small></span>${rowXpHtml(o)}</button>${more}</div>`;
+ const j=justDone.get(o.id),jdAttr=j&&st==='done'?` data-jd="${esc(o.id)}"`:'',jdCls=j&&st==='done'?` just-done${Date.now()-j.t<700?' anim':''}`:'';
+ return `<div class="lr ${st}${jdCls}"${jdAttr}>${check}<button type="button" class="lr-body" data-complete="${esc(o.id)}" data-date2="${esc(o.date)}" aria-label="${esc(name)}: ${x?'edit completion':'complete with details'}"><span class="cat-ic" style="--c:${col}">${habitIconSvg(o.habit)}</span><span class="lr-main"><b><span class="nm">${esc(name)}</span></b><small>${meta}</small></span>${rowXpHtml(o)}</button>${more}</div>`;
 }
 // The habits & tasks checklist, used by both the Day tab (with ⋯ menus) and the Dashboard. Still to do
 // comes first in time order (untimed last); finished items fold into "Done" at the bottom.
 function checklist(os,opts={}){
  if(!os.length)return `<div class="empty">${esc(opts.empty||'Nothing scheduled for this day.')}</div>`;
  const t=o=>o.schedule.time||'99:99',byTime=(a,b)=>t(a).localeCompare(t(b))||a.habit.name.localeCompare(b.habit.name);
- const open=os.filter(o=>!occDone(o)).sort(byTime),done=os.filter(occDone).sort(byTime);
+ const jd=o=>justDone.has(o.id)&&occDone(o);
+ const open=os.filter(o=>!occDone(o)||jd(o)).sort(byTime),done=os.filter(o=>occDone(o)&&!jd(o)).sort(byTime);
  const key=opts.doneKey||'done',folded=dashUi.collapsed.includes(key);
  const row=o=>checklistRow(o,opts);
- const allDone=!open.length?`<div class="lr-alldone">${iconSvg('tick')}<span>Everything's done.</span></div>`:'';
+ const allDone=!open.some(o=>!occDone(o))?`<div class="lr-alldone">${iconSvg('tick')}<span>Everything's done.</span></div>`:'';
  const doneHtml=done.length?`<button type="button" class="done-sep${folded?' folded':''}" data-dash-collapse="${key}" aria-expanded="${!folded}">${iconSvg('chev')}Done · ${done.length}</button>${folded?'':done.map(row).join('')}`:'';
  return `<div class="checklist">${open.map(row).join('')}${allDone}${doneHtml}</div>`;
 }
@@ -1570,8 +1580,8 @@ function quickToggle(oid,date){
  if(o.completion&&Number(o.completion.ratio)<1){completionModal(o);return}
  if(!o.completion&&Number(o.habit.duration)>0){completionModal(o);return}
  const before=state.completions.slice();
- if(o.completion){revertCompletion(o);offerUndo(`${o.habit.name} marked not done.`,()=>{state.completions=before})}
- else{completeOccurrence(o,o.habit.duration||0,'',todayKey(),'SCHEDULED');offerUndo(`${o.habit.name} done.`,()=>{state.completions=before})}
+ if(o.completion){justDone.delete(o.id);revertCompletion(o);offerUndo(`${o.habit.name} marked not done.`,()=>{state.completions=before})}
+ else{completeOccurrence(o,o.habit.duration||0,'',todayKey(),'SCHEDULED');markJustDone(o.id);rewardFeedback();offerUndo(`${o.habit.name} done.`,()=>{state.completions=before;justDone.delete(o.id)})}
  render();
  if(!o.completion)maybeAskTodoLink(o.habit);
 }
@@ -1592,14 +1602,17 @@ function habitListRow(h){
 }
 function listSearch(placeholder,n){return n>8?`<label class="search sm">${iconSvg('search')}<input type="search" data-list-search placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}" autocomplete="off"></label>`:''}
 // H2: habits grouped under their category, in category order. Paused habits fold away at the end.
+function groupByCategory(list,rowFn){
+ const order=[...activeCategories(),...state.categories.filter(c=>!c.active)];
+ const groups=order.map(c=>[c,list.filter(h=>h.categoryId===c.id)]).filter(([,hs])=>hs.length);
+ const orphans=list.filter(h=>!order.some(c=>c.id===h.categoryId));
+ if(orphans.length)groups.push([{id:'',name:'No category',colour:'#94a3b8'},orphans]);
+ return groups.map(([c,hs])=>`<div class="grp" data-grp><div class="grp-h"><i style="background:${esc(c.colour)}"></i>${esc(c.name)}<small>${hs.length}</small></div>${hs.map(rowFn).join('')}</div>`).join('');
+}
 function habitsListPanel(){
  const all=state.habits.filter(h=>!h.isTask),act=all.filter(h=>h.active),paused=all.filter(h=>!h.active);
  if(!all.length)return `<div class="panel tight"><div class="empty">No habits yet. Tap <b>+ New</b> to create your first one.</div></div>`;
- const order=[...activeCategories(),...state.categories.filter(c=>!c.active)];
- const groups=order.map(c=>[c,act.filter(h=>h.categoryId===c.id)]).filter(([,hs])=>hs.length);
- const orphans=act.filter(h=>!order.some(c=>c.id===h.categoryId));
- if(orphans.length)groups.push([{id:'',name:'No category',colour:'#94a3b8'},orphans]);
- const grp=groups.map(([c,hs])=>`<div class="grp" data-grp><div class="grp-h"><i style="background:${esc(c.colour)}"></i>${esc(c.name)}<small>${hs.length}</small></div>${hs.map(habitListRow).join('')}</div>`).join('');
+ const grp=groupByCategory(act,habitListRow);
  const shown=dashUi.collapsed.includes('paused:shown');
  const pausedHtml=paused.length?`<button type="button" class="done-sep${shown?'':' folded'}" data-dash-collapse="paused:shown" aria-expanded="${shown}">${iconSvg('chev')}Paused · ${paused.length}</button>${shown?`<div class="grp" data-grp>${paused.map(habitListRow).join('')}</div>`:''}`:'';
  return `<div class="panel tight hlist">${listSearch('Search habits',all.length)}${grp||'<div class="empty">All your habits are paused.</div>'}${pausedHtml}</div>`;
@@ -1616,13 +1629,13 @@ function taskStatus(h){
  return 'Not on a day yet';
 }
 function taskListRow(h){
- const c=cat(h.categoryId);
- return `<div class="hr${h.active?'':' paused'}" role="button" tabindex="0" data-edit-t="${esc(h.id)}" aria-label="${esc(h.name)}: edit"><span class="cat-ic" style="--c:${esc(c?.colour||'#94a3b8')}">${habitIconSvg(h)}</span><div class="lr-main"><b>${esc(h.name)}</b><small>${esc(taskStatus(h))}</small><small class="m2">${itemMeta(h,true)}</small></div><button type="button" class="today-btn" data-task-today="${esc(h.id)}" aria-label="Add ${esc(h.name)} to today" title="Add to today">${iconSvg('calplus')}</button><button type="button" class="lr-more" data-task-menu="${esc(h.id)}" aria-label="More options for ${esc(h.name)}" aria-haspopup="menu">${iconSvg('more')}</button></div>`;
+ const c=cat(h.categoryId);const withCat=false;
+ return `<div class="hr${h.active?'':' paused'}" role="button" tabindex="0" data-edit-t="${esc(h.id)}" aria-label="${esc(h.name)}: edit"><span class="cat-ic" style="--c:${esc(c?.colour||'#94a3b8')}">${habitIconSvg(h)}</span><div class="lr-main"><b>${esc(h.name)}</b><small>${esc(taskStatus(h))}</small><small class="m2">${itemMeta(h,withCat)}</small></div><button type="button" class="today-btn" data-task-today="${esc(h.id)}" aria-label="Add ${esc(h.name)} to today" title="Add to today">${iconSvg('calplus')}</button><button type="button" class="lr-more" data-task-menu="${esc(h.id)}" aria-label="More options for ${esc(h.name)}" aria-haspopup="menu">${iconSvg('more')}</button></div>`;
 }
 function tasksListPanel(){
  const list=state.habits.filter(h=>h.isTask&&h.active);
  if(!list.length)return `<div class="panel tight"><div class="empty">No tasks yet. Tap <b>+ New</b>, or add one straight from a day or your To-do list.</div></div>`;
- return `<div class="panel tight hlist">${listSearch('Search tasks',list.length)}${list.map(taskListRow).join('')}</div>`;
+ return `<div class="panel tight hlist">${listSearch('Search tasks',list.length)}${groupByCategory(list,taskListRow)}</div>`;
 }
 // C2: a ring of the targets, then one row per category.
 function categoriesPanel(){
@@ -1716,6 +1729,223 @@ function addTaskToDaySheet(hid){
  const h=habit(hid);if(!h)return;
  sheet(`Add ${h.name} to a day`,`${sheetHead(`Add to a day`,esc(h.name))}<div class="fld two"><label class="fld-l"><span class="fl">Day</span><input type="date" id="tdd-date" value="${todayKey()}"></label><label class="fld-l"><span class="fl">Time <small>optional</small></span><input type="time" id="tdd-time"></label></div><button type="button" class="btn primary bigbtn full" data-task-day-save="${esc(hid)}">Add to day</button>`);
 }
+
+/* ---------------- Completion reward (v2.20) ----------------
+   Completing something ticks its circle, strikes its name through and plays a short "blink" (plus a
+   tiny vibration on phones). The row stays where it is for as long as Undo is offered, then fades
+   away and settles into "Done". */
+const UNDO_MS=8000;
+const justDone=new Map(); // occurrence id -> {t: when completed, until: when it settles into Done}
+let jdTimer=null,audioCtx=null;
+function markJustDone(oid){const now=Date.now();justDone.set(oid,{t:now,until:now+UNDO_MS});scheduleJustDone()}
+function scheduleJustDone(){clearTimeout(jdTimer);if(!justDone.size)return;const next=Math.min(...[...justDone.values()].map(v=>v.until));jdTimer=setTimeout(settleJustDone,Math.max(0,next-Date.now()))}
+function settleJustDone(){
+ const now=Date.now(),due=[...justDone].filter(([,v])=>v.until<=now+30).map(([k])=>k);
+ if(!due.length){scheduleJustDone();return}
+ const rows=[...document.querySelectorAll('.lr[data-jd]')].filter(r=>due.includes(r.dataset.jd));
+ const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+ if(!reduce)rows.forEach(r=>{r.style.height=r.offsetHeight+'px';void r.offsetHeight;r.classList.add('leaving')});
+ setTimeout(()=>{due.forEach(id=>justDone.delete(id));if(rows.length)render();scheduleJustDone()},rows.length&&!reduce?420:0);
+}
+function playBlink(){
+ try{
+  audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();
+  const ctx=audioCtx;if(ctx.state==='suspended')ctx.resume();
+  const t=ctx.currentTime;
+  const tone=(f,at,dur,vol)=>{const o=ctx.createOscillator(),g=ctx.createGain();o.type='sine';o.frequency.setValueAtTime(f,t+at);g.gain.setValueAtTime(0.0001,t+at);g.gain.exponentialRampToValueAtTime(vol,t+at+0.008);g.gain.exponentialRampToValueAtTime(0.0001,t+at+dur);o.connect(g);g.connect(ctx.destination);o.start(t+at);o.stop(t+at+dur+0.03)};
+  tone(1046.5,0,0.16,0.16);tone(1568,0.065,0.24,0.12);
+ }catch{}
+}
+function rewardFeedback(){if(dashUi.sound===false)return;playBlink();try{if(navigator.vibrate)navigator.vibrate(12)}catch{}}
+function feedbackPanel(){return `<div class="panel"><div class="opt-row tg"><label class="tg-l"><span><b>Sound &amp; vibration on completion</b><small>A short "blink" (and a tiny buzz on phones) when you tick something off. Set separately on each device.</small></span><input type="checkbox" class="sw-in" data-sound-toggle ${dashUi.sound===false?'':'checked'}></label></div></div>`}
+/* ---------------- Analytics (v2.21): one report, folding sections ---------------- */
+const AN_RANGES=[['week','Week'],['last7','7 days'],['month','Month'],['last28','28 days'],['year','Year'],['last365','12 months'],['overall','All time']];
+const AN_FOLDED_BY_DEFAULT=['an:habits','an:consistency','an:balance','an:time','an:records'];
+function anRange(){const r=state.analytics.range;return AN_RANGES.some(([k])=>k===r)?r:'last28'}
+// The period's real span (never past today) and the matching stretch just before it.
+function anBounds(range){
+ const k=todayKey();
+ if(range==='overall'){const b=periodBounds('overall',k);return {start:b.start,end:k,prev:null}}
+ const b=periodBounds(range,k),end=b.end<k?b.end:k,n=daysBetween(b.start,end);
+ const pb=periodBounds(range,addDays(b.start,-1)),pn=addDays(pb.start,n);
+ return {start:b.start,end,prev:{start:pb.start,end:pn<pb.end?pn:pb.end}};
+}
+// Buckets for the trend chart: days for short periods, weeks for a few months, months beyond that.
+function anBuckets(start,end){
+ const days=daysBetween(start,end)+1,out=[];
+ if(days<=35){for(let k=start;k<=end;k=addDays(k,1)){const d=parseDate(k);out.push({start:k,end:k,label:`${d.getDate()} ${MONTHS[d.getMonth()].slice(0,3)}`,short:String(d.getDate())})}return {unit:'day',list:out}}
+ if(days<=190){let k=start;while(k<=end){const e=addDays(k,6)<end?addDays(k,6):end,d=parseDate(k);out.push({start:k,end:e,label:`w/c ${d.getDate()} ${MONTHS[d.getMonth()].slice(0,3)}`,short:`${d.getDate()}/${d.getMonth()+1}`});k=addDays(e,1)}return {unit:'week',list:out}}
+ let d=parseDate(start);while(dateKey(d)<=end){const ms=dateKey(new Date(d.getFullYear(),d.getMonth(),1,12)),me=dateKey(new Date(d.getFullYear(),d.getMonth()+1,0,12));const s=ms<start?start:ms,e=me>end?end:me;out.push({start:s,end:e,label:`${MONTHS[d.getMonth()]} ${d.getFullYear()}`,short:MONTHS[d.getMonth()].slice(0,3)});d=new Date(d.getFullYear(),d.getMonth()+1,1,12)}
+ return {unit:'month',list:out};
+}
+// Completion rate over what was actually due: past occurrences plus anything already done today.
+function anDue(os,today){return os.filter(o=>o.date<today||o.completion)}
+function anStats(start,end,isOverall=false){
+ const m=metrics(start,end),today=todayKey(),due=anDue(m.os,today),done=due.filter(occDone).length;
+ return {m,xp:isOverall?lifetimeXp():periodXp(start,end),rate:due.length?done/due.length*100:null,due:due.length,done,balance:balanceScore(m.cs),minutes:m.actual,planned:m.planned};
+}
+function anDelta(cur,prev,kind){
+ if(cur===null||prev===null||prev===undefined)return '';
+ if(kind==='pts'){const d=Math.round(cur-prev);return d===0?'<span class="delta2 flat">same</span>':`<span class="delta2 ${d>0?'up':'down'}">${iconSvg(d>0?'up':'down')}${Math.abs(d)} pt${Math.abs(d)===1?'':'s'}</span>`}
+ if(!(prev>0))return '';
+ const p=Math.round((cur-prev)/prev*100);
+ return p===0?'<span class="delta2 flat">same</span>':`<span class="delta2 ${p>0?'up':'down'}">${iconSvg(p>0?'up':'down')}${Math.abs(p)}%</span>`;
+}
+function anSpark(vals,col){
+ const v=vals.map(x=>x===null||!isFinite(x)?null:x),nums=v.filter(x=>x!==null);if(nums.length<2)return '';
+ const w=64,h=24,mx=Math.max(...nums),mn=Math.min(...nums,0),rg=mx-mn||1;
+ let d='',pen=false;v.forEach((x,i)=>{if(x===null){pen=false;return}const X=(i*w/(v.length-1)).toFixed(1),Y=(h-2-(x-mn)/rg*(h-4)).toFixed(1);d+=`${pen?'L':'M'}${X} ${Y}`;pen=true});
+ return `<svg class="spark" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true"><path d="${d}" fill="none" stroke="${col}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+function niceScale(max){
+ if(!(max>0))return {top:1,step:.25};
+ const raw=max/4,mag=Math.pow(10,Math.floor(Math.log10(raw))),f=raw/mag,step=(f<=1?1:f<=2?2:f<=2.5?2.5:f<=5?5:10)*mag;
+ return {top:Math.ceil(max/step)*step,step};
+}
+function anSeries(buckets,metric){
+ const today=todayKey();
+ return buckets.map(b=>{const m=metrics(b.start,b.end);
+  if(metric==='xp')return m.xp;
+  if(metric==='time')return m.actual/60;
+  if(metric==='balance')return balanceScore(m.cs);
+  const due=anDue(m.os,today);return due.length?due.filter(occDone).length/due.length*100:null;});
+}
+function fmtHours(min){const m=Math.round(min);if(m<60)return `${m}m`;const h=Math.floor(m/60),r=m%60;return r?`${h}h ${r}m`:`${h}h`}
+// T1: bars with a real y axis, an average line, the best bucket in amber and the current one in green.
+function anTrendChart(buckets,metric){
+ const vals=anSeries(buckets.list,metric),nums=vals.filter(v=>v!==null);
+ if(!nums.length||nums.every(v=>v===0))return '<div class="empty">Nothing recorded in this period yet.</div>';
+ const fmtV=v=>metric==='time'?fmtHours(v*60):metric==='xp'?fmtXp(v):`${Math.round(v)}${metric==='completion'?'%':''}`;
+ const maxV=Math.max(...nums,0),{top,step}=metric==='completion'||metric==='balance'?{top:100,step:25}:niceScale(maxV);
+ const W=320,H=170,L=34,R=6,T=10,B=22,cw=W-L-R,ch=H-T-B,n=vals.length,slot=cw/n,bw=Math.max(2,Math.min(26,slot*.68));
+ const y=v=>T+ch-(Math.max(0,v)/top)*ch;
+ let grid='';for(let v=0;v<=top+1e-9;v+=step){const Y=y(v).toFixed(1);grid+=`<line x1="${L}" x2="${W-R}" y1="${Y}" y2="${Y}" class="ax-grid${v===0?' base':''}"/><text x="${L-6}" y="${(+Y+3.5).toFixed(1)}" class="ax-y">${metric==='time'?(Number.isInteger(v)?v:v.toFixed(1))+'h':metric==='completion'?v+'%':Number.isInteger(v)?v:v.toFixed(1)}</text>`}
+ const best=Math.max(...nums),cur=buckets.list.length-1,avg=nums.reduce((a,b)=>a+b,0)/nums.length,bestI=vals.indexOf(best);
+ let bars='';vals.forEach((v,i)=>{if(v===null)return;const bx=L+i*slot+(slot-bw)/2,by=y(v),cls=i===cur?' cur':i===bestI&&best>0?' best':'';bars+=`<rect x="${bx.toFixed(1)}" y="${by.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(v>0?1.5:0,T+ch-by).toFixed(1)}" rx="${Math.min(3,bw/3).toFixed(1)}" class="tbar${cls}"><title>${esc(buckets.list[i].label)}: ${esc(fmtV(v))}</title></rect>`});
+ const ay=y(avg).toFixed(1);
+ const idx=[0,Math.floor((n-1)/2),n-1].filter((v,i,a)=>a.indexOf(v)===i);
+ const xl=idx.map(i=>`<text x="${(L+i*slot+slot/2).toFixed(1)}" y="${H-6}" class="ax-x" text-anchor="${i===0&&n>1?'start':i===n-1&&n>1?'end':'middle'}">${esc(i===n-1&&buckets.unit==='day'&&buckets.list[i].start===todayKey()?'Today':buckets.list[i].label)}</text>`).join('');
+ const unit=metric==='xp'?' XP':'';
+ return `<svg class="an-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Trend chart">${grid}${bars}<line x1="${L}" x2="${W-R}" y1="${ay}" y2="${ay}" class="avg"/><text x="${W-R}" y="${(+ay-4).toFixed(1)}" class="avg-t" text-anchor="end">avg ${esc(fmtV(avg))}</text>${xl}</svg>${best>0&&bestI>=0?`<div class="tb-note">${iconSvg('trophy')}Best ${buckets.unit}: <b>${esc(fmtV(best))}${unit}</b> ${buckets.unit==='day'?'on':'in'} ${esc(buckets.list[bestI].label)}</div>`:''}`;
+}
+function anSection(key,title,opts,bodyFn){
+ if(!dashUi.anInit){dashUi.anInit=true;for(const k of AN_FOLDED_BY_DEFAULT)if(!dashUi.collapsed.includes(k))dashUi.collapsed.push(k);saveDashUi()}
+ return dashSection(key,title,opts,bodyFn);
+}
+/* --- per-habit figures for the leaderboard --- */
+function anHabitRates(start,end,prev){
+ const today=todayKey(),out=new Map();
+ const tally=(os,field)=>{for(const o of anDue(os,today)){if(o.habit.isTask)continue;const r=out.get(o.habit.id)||{h:o.habit,due:0,done:0,pdue:0,pdone:0};if(field){r.pdue++;if(occDone(o))r.pdone++}else{r.due++;if(occDone(o))r.done++}out.set(o.habit.id,r)}};
+ tally(metrics(start,end).os,false);if(prev)tally(metrics(prev.start,prev.end).os,true);
+ return [...out.values()].filter(r=>r.due>0&&r.h.active).map(r=>({...r,rate:r.done/r.due*100,prate:r.pdue?r.pdone/r.pdue*100:null}));
+}
+function anHabitsBody(rows){
+ if(!rows.length)return '<div class="empty">No habits were due in this period.</div>';
+ rows.sort((a,b)=>b.rate-a.rate||b.due-a.due);
+ const withPrev=rows.filter(r=>r.prate!==null),imp=withPrev.length?withPrev.reduce((a,b)=>(b.rate-b.prate)>(a.rate-a.prate)?b:a):null;
+ return rows.map((r,i)=>{const c=cat(r.h.categoryId),d=r.prate===null?null:r.rate-r.prate;
+  const tag=imp&&r===imp&&d>=10?'<span class="tag2 g">Most improved</span>':(r.rate<60||(d!==null&&d<=-15))?'<span class="tag2 a">Needs attention</span>':'';
+  return `<div class="lb" role="button" tabindex="0" data-hp-open="${esc(r.h.id)}" aria-label="${esc(r.h.name)}: ${Math.round(r.rate)}% done"><span class="lb-n">${i+1}</span><span class="cat-ic" style="--c:${esc(c?.colour||'#94a3b8')}">${habitIconSvg(r.h)}</span><div class="lr-main"><div class="lb-top"><b>${esc(r.h.name)}</b>${tag}</div><div class="lb-bar"><i style="width:${r.rate.toFixed(1)}%;background:${esc(c?.colour||'#94a3b8')}"></i></div><small class="lb-s">${r.done} of ${r.due} done${r.h.streakEnabled?` · ${iconSvg('flame','hi fl')}${habitStreak(r.h.id).current}`:''}</small></div><div class="lb-r"><b>${Math.round(r.rate)}%</b>${d===null?'':anDelta(r.rate,r.prate,'pts')}</div></div>`}).join('');
+}
+/* --- consistency --- */
+function anConsistencyBody(start,end){
+ const today=todayKey(),mon=!!state.settings.weekStartsMonday,dow=parseDate(today).getDay(),off=mon?(dow+6)%7:dow,gridStart=addDays(today,-off-77);
+ const all=metrics(gridStart,today).os,byDay=new Map();
+ for(const o of all){const r=byDay.get(o.date)||{t:0,d:0};if(o.date<today||o.completion){r.t++;if(occDone(o))r.d++}byDay.set(o.date,r)}
+ const order=mon?[1,2,3,4,5,6,0]:[0,1,2,3,4,5,6],names=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+ let rows='';
+ for(let r=0;r<7;r++){let cells='';for(let w=0;w<12;w++){const k=addDays(gridStart,w*7+r),x=byDay.get(k);let cls='',op='';if(k>today)cls=' fut';else if(!x||!x.t)cls=' none';else op=` style="opacity:${(.15+.85*x.d/x.t).toFixed(2)}"`;cells+=`<i class="hm-c${cls}"${op} title="${esc(fmtDate(k))}${x&&x.t?`: ${x.d} of ${x.t} done`:''}"></i>`}rows+=`<div class="hm-row"><span>${r%2===0?names[order[r]][0]:''}</span>${cells}</div>`}
+ const os=anDue(metrics(start,end).os,today),wk=Array.from({length:7},()=>({t:0,d:0})),tod={Morning:{t:0,d:0},Afternoon:{t:0,d:0},Evening:{t:0,d:0}};
+ for(const o of os){const w=wk[parseDate(o.date).getDay()];w.t++;const ok=occDone(o);if(ok)w.d++;const tm=o.schedule.time;if(tm){const hh=Number(tm.slice(0,2)),b=hh<12?'Morning':hh<17?'Afternoon':'Evening';tod[b].t++;if(ok)tod[b].d++}}
+ const pct=x=>x.t?Math.round(x.d/x.t*100):null,wp=order.map(i=>pct(wk[i])),top=Math.max(...wp.filter(v=>v!==null),0);
+ const bars=order.map((i,j)=>{const p=wp[j];return `<div class="wk-c"><div class="wk-b${p!==null&&p===top&&top>0?' top':''}" style="height:${p===null?0:Math.max(2,p)}%"><span>${p===null?'':p}</span></div><small>${names[i][0]}</small></div>`}).join('');
+ const todRows=Object.entries(tod).filter(([,v])=>v.t).map(([k,v])=>`<div class="tod"><span>${k}</span><span class="tod-t"><i style="width:${pct(v)}%"></i></span><b>${pct(v)}%</b></div>`).join('');
+ return `<div class="sub-h">Last 12 weeks</div><div class="hm">${rows}</div><div class="hm-leg"><span>Less</span><i class="hm-c" style="opacity:.15"></i><i class="hm-c" style="opacity:.45"></i><i class="hm-c" style="opacity:.75"></i><i class="hm-c"></i><span>More done</span></div><div class="sub-h">By weekday · this period</div><div class="wk">${bars}</div>${todRows?`<div class="sub-h">By time of day</div>${todRows}`:''}`;
+}
+/* --- balance --- */
+function anDonut(parts,label){
+ const r=36,c=2*Math.PI*r,tot=parts.reduce((n,p)=>n+Math.max(0,p.v),0);
+ if(!(tot>0))return `<div class="dn"><svg viewBox="0 0 100 100" width="92" height="92"><circle cx="50" cy="50" r="${r}" fill="none" stroke="#EDE4D0" stroke-width="13"/></svg><span>${label}</span></div>`;
+ let acc=0,s='';for(const p of parts){const L=c*Math.max(0,p.v)/tot;if(L>0)s+=`<circle cx="50" cy="50" r="${r}" fill="none" stroke="${esc(p.col)}" stroke-width="13" stroke-dasharray="${Math.max(0,L-1.2).toFixed(2)} ${c.toFixed(2)}" stroke-dashoffset="${(-acc).toFixed(2)}" transform="rotate(-90 50 50)"/>`;acc+=L}
+ return `<div class="dn"><svg viewBox="0 0 100 100" width="92" height="92" aria-hidden="true">${s}</svg><span>${label}</span></div>`;
+}
+function anBalanceBody(st){
+ const dist=activityDistribution(st.m.cs);
+ if(!dist.length)return '<div class="empty">No active categories yet.</div>';
+ const k=todayKey(),weeks=[];for(let i=7;i>=0;i--){const e=addDays(k,-i*7),s=addDays(e,-6);weeks.push(balanceScore(csIn(s,e)))}
+ const rows=dist.map(c=>{const a=Math.round(c.activity),t=Math.round(Number(c.target)),d=a-t;return `<div class="bl"><i style="background:${esc(c.colour)}"></i><span>${esc(c.name)}</span><span class="grow"></span><span class="muted">${t}% →</span><b>${st.balance===null?'–':a+'%'}</b>${st.balance===null?'':`<span class="d3 ${d>0?'p':d<0?'n':'z'}">${d>0?'+':''}${d||'='}</span>`}</div>`}).join('');
+ return `<div class="dn-row">${anDonut(dist.map(c=>({v:Number(c.target),col:c.colour})),'Target')}${anDonut(dist.map(c=>({v:c.activity,col:c.colour})),'Actual')}<div class="bs"><span class="tri-lab">Score</span><b>${st.balance===null?'–':st.balance}</b>${anSpark(weeks,'#0F3D2E')}<small>last 8 weeks</small></div></div>${rows}`;
+}
+/* --- time --- */
+function anTimeBody(st){
+ const cs=positiveCompletions(st.m.cs),os=st.m.os;
+ const rows=activeCategories().map(c=>{const pl=os.filter(o=>o.habit.categoryId===c.id).reduce((n,o)=>n+Number(o.habit.duration||0),0),ac=actualMinutes(cs.filter(x=>x.categoryId===c.id));return {c,pl,ac}}).filter(r=>r.pl||r.ac).sort((a,b)=>b.pl-a.pl);
+ if(!rows.length)return '<div class="empty">No timed habits in this period.</div>';
+ const ratio=st.planned?st.minutes/st.planned:null;
+ const note=ratio===null?'':ratio<.75?`You tend to do about ${ratio<.4?'a third':ratio<.6?'half':'two-thirds'} of the time you plan. Shorter planned sessions might suit you better.`:ratio>1.1?'You regularly go over the time you plan. Nice; you might plan a little more.':'You do roughly the time you plan. Spot on.';
+ return `<div class="tp-h"><b>${fmtHours(st.minutes)}</b><span>logged${st.planned?` of ${fmtHours(st.planned)} planned · ${Math.round(ratio*100)}%`:''}</span></div>${rows.map(r=>`<div class="tp"><div class="tp-t"><span class="cat-ic" style="--c:${esc(r.c.colour)}">${iconSvg(resolveCategoryIconId(r.c))}</span><span>${esc(r.c.name)}</span><span class="grow"></span><b>${fmtHours(r.ac)}</b>${r.pl?`<span class="muted small">of ${fmtHours(r.pl)}</span>`:''}</div><div class="tp-bar"><i style="width:${r.pl?Math.min(100,r.ac/r.pl*100).toFixed(1):100}%;background:${esc(r.c.colour)}"></i></div></div>`).join('')}${note?`<p class="muted small an-note">${note}</p>`:''}`;
+}
+/* --- records (all time) --- */
+function anRecordsBody(){
+ const byDay=new Map();for(const c of state.completions){byDay.set(c.date,(byDay.get(c.date)||0)+Number(c.finalXp||0))}
+ let bestDay=null;for(const [d,v] of byDay)if(!bestDay||v>bestDay.v)bestDay={d,v};
+ const mon=!!state.settings.weekStartsMonday,byWeek=new Map();for(const [d,v] of byDay){const dw=parseDate(d).getDay(),ws=addDays(d,-(mon?(dw+6)%7:dw));byWeek.set(ws,(byWeek.get(ws)||0)+v)}
+ let bestWeek=null;for(const [w,v] of byWeek)if(!bestWeek||v>bestWeek.v)bestWeek={w,v};
+ let longest={n:0,name:''};for(const h of activeHabits()){if(!h.streakEnabled)continue;const s=habitStreak(h.id);if(s.longest>longest.n)longest={n:s.longest,name:h.name}}
+ const ov=computeStreak(primaryOverallStreakDef());if(ov.longest>longest.n)longest={n:ov.longest,name:'Main streak'};
+ const pos=positiveCompletions(state.completions).filter(c=>Number(c.ratio)>0);
+ const tiles=[['bolt','Best day',bestDay&&bestDay.v>0?`${fmtXp(bestDay.v)} XP`:'–',bestDay&&bestDay.v>0?shortDate(bestDay.d):''],['award','Best week',bestWeek&&bestWeek.v>0?`${fmtXp(bestWeek.v)} XP`:'–',bestWeek&&bestWeek.v>0?`w/c ${shortDate(bestWeek.w)}`:''],['flame','Longest streak',`${longest.n} day${longest.n===1?'':'s'}`,longest.name],['check','Completed',pos.length.toLocaleString(),'all time'],['clock','Time logged',fmtHours(actualMinutes(pos)),'all time'],['star','Perfect days',String(historicalFullDays()),'everything done']];
+ const xp=lifetimeXp(),lvl=level(xp),k=todayKey(),pace=Math.max(0,periodXp(addDays(k,-27),k))/28,need=levelNext(lvl)-xp,days=pace>0?Math.ceil(need/pace):null;
+ const pct=clamp((xp-levelStart(lvl))/(levelNext(lvl)-levelStart(lvl))*100,0,100);
+ return `<div class="rgrid">${tiles.map(([i,l,v,s])=>`<div class="rc">${iconSvg(i)}<span class="tri-lab">${l}</span><b>${esc(v)}</b><small>${esc(s)}</small></div>`).join('')}</div><div class="fc"><div class="fc-t"><b>Level ${lvl+1}</b><span>${days===null?'Complete a few habits to see when you\'ll get there.':`in about ${days} day${days===1?'':'s'} at your 28-day pace (${fmtXp(Math.round(pace))} XP a day)`}</span></div><div class="fc-bar"><i style="width:${pct.toFixed(1)}%"></i></div></div>`;
+}
+/* --- insights: short, specific and encouraging, worked out from the period's data --- */
+function anInsights(st,prevSt,rows,start,end){
+ const out=[],today=todayKey(),os=anDue(st.m.os,today);
+ const tod={Morning:{t:0,d:0,hs:new Map()},Afternoon:{t:0,d:0,hs:new Map()},Evening:{t:0,d:0,hs:new Map()}};
+ for(const o of os){const tm=o.schedule.time;if(!tm)continue;const hh=Number(tm.slice(0,2)),b=tod[hh<12?'Morning':hh<17?'Afternoon':'Evening'];b.t++;const ok=occDone(o);if(ok)b.d++;const r=b.hs.get(o.habit.id)||{h:o.habit,t:0,d:0};r.t++;if(ok)r.d++;b.hs.set(o.habit.id,r)}
+ const tl=Object.entries(tod).filter(([,v])=>v.t>=5).map(([k,v])=>({k,p:v.d/v.t*100,v}));
+ if(tl.length>=2){tl.sort((a,b)=>b.p-a.p);const hi=tl[0],lo=tl[tl.length-1];if(hi.p-lo.p>=15){const weak=[...lo.v.hs.values()].sort((a,b)=>a.d/a.t-b.d/b.t)[0];out.push({ic:'sun',th:'g',t:`${hi.k}s are your strongest time`,p:`You finish ${Math.round(hi.p)}% of ${hi.k.toLowerCase()} habits but ${Math.round(lo.p)}% of ${lo.k.toLowerCase()} ones.${weak?` Could ${weak.h.name} move earlier?`:''}`})}}
+ const roll=activeHabits().filter(h=>h.streakEnabled).map(h=>({h,s:habitStreak(h.id)})).filter(x=>x.s.current>=5).sort((a,b)=>b.s.current-a.s.current)[0];
+ if(roll)out.push({ic:'flame',th:'o',t:`${roll.h.name} is on a roll`,p:roll.s.current>=roll.s.longest?`${roll.s.current} in a row: that's your best ever. Keep it going!`:`${roll.s.current} in a row. ${roll.s.longest-roll.s.current+1} more beats your record of ${roll.s.longest}.`});
+ const slip=rows.filter(r=>r.prate!==null&&r.rate-r.prate<=-15).sort((a,b)=>(a.rate-a.prate)-(b.rate-b.prate))[0];
+ if(slip)out.push({ic:'down',th:'a',t:`${slip.h.name} has slipped`,p:`Down to ${Math.round(slip.rate)}% from ${Math.round(slip.prate)}% the period before. A small restart today counts.`});
+ if(st.balance!==null){const gap=activityDistribution(st.m.cs).map(c=>({c,d:c.activity-Number(c.target)})).sort((a,b)=>a.d-b.d)[0];if(gap&&gap.d<=-8)out.push({ic:resolveCategoryIconId(gap.c),th:'p',t:`${gap.c.name} needs some love`,p:`It's ${Math.round(-gap.d)} points under its ${Math.round(gap.c.target)}% target. One ${gap.c.name.toLowerCase()} habit this week would help your balance.`})}
+ const wk=Array.from({length:7},()=>({t:0,d:0}));for(const o of os){const w=wk[parseDate(o.date).getDay()];w.t++;if(occDone(o))w.d++}
+ const wp=wk.map((w,i)=>({i,p:w.t>=3?w.d/w.t*100:null})).filter(x=>x.p!==null).sort((a,b)=>b.p-a.p);
+ if(wp.length>=4&&wp[0].p-wp[wp.length-1].p>=15)out.push({ic:'cal',th:'b',t:`${WEEKDAYS[wp[0].i]} is your best day`,p:`You get ${Math.round(wp[0].p)}% done on ${WEEKDAYS[wp[0].i]}s, against ${Math.round(wp[wp.length-1].p)}% on ${WEEKDAYS[wp[wp.length-1].i]}s.`});
+ if(prevSt&&prevSt.xp>0){const p=Math.round((st.xp-prevSt.xp)/prevSt.xp*100);if(p>=10)out.push({ic:'up',th:'g',t:'You\'re on an upswing',p:`${fmtXp(st.xp)} XP this period: ${p}% more than the one before.`})}
+ const cu=st.m.cs.filter(c=>c.completionKind==='CATCHUP').reduce((n,c)=>n+Number(c.finalXp||0),0);
+ if(cu>0)out.push({ic:'calplus',th:'b',t:'Catch-ups are paying off',p:`Catching up earned you ${fmtXp(cu)} XP this period that would otherwise have been lost.`});
+ let perfect=0;const seen=new Map();for(const o of st.m.os){if(o.date>=today)continue;const r=seen.get(o.date)||{t:0,d:0};r.t++;if(occDone(o))r.d++;seen.set(o.date,r)}for(const r of seen.values())if(r.t&&r.d===r.t)perfect++;
+ if(perfect>=2)out.push({ic:'star',th:'o',t:`${perfect} perfect days`,p:`Days where you did everything you planned. That's worth celebrating.`});
+ if(st.planned&&st.minutes/st.planned<.6)out.push({ic:'clock',th:'b',t:'Plans vs reality',p:`You logged ${fmtHours(st.minutes)} of the ${fmtHours(st.planned)} you planned. Shorter sessions might be easier to stick to.`});
+ return out;
+}
+function anInsightsBody(list){
+ if(!list.length)return '<div class="empty">Insights appear once there\'s a bit more history in this period.</div>';
+ const open=dashUi.collapsed.includes('an:ins-all'),shown=open?list:list.slice(0,3);
+ return shown.map(x=>`<div class="ins th-${x.th}"><span class="ins-ic">${iconSvg(x.ic)}</span><div><b>${esc(x.t)}</b><p>${esc(x.p)}</p></div></div>`).join('')+(list.length>3?`<button type="button" class="more-l" data-dash-collapse="an:ins-all">${open?'Show fewer':`${list.length-3} more insight${list.length-3===1?'':'s'}`}</button>`:'');
+}
+function analyticsView(){
+ const range=anRange(),b=anBounds(range),st=anStats(b.start,b.end,range==='overall'),pv=b.prev?anStats(b.prev.start,b.prev.end):null;
+ const metric=['xp','completion','time','balance'].includes(state.analytics.metric)?state.analytics.metric:'xp';
+ const buckets=anBuckets(b.start,b.end),sp=buckets.list.length>14?buckets.list.filter((x,i,a)=>i%Math.ceil(a.length/14)===0||i===a.length-1):buckets.list;
+ const chips=`<div class="pchips an-chips" role="tablist" aria-label="Period">${AN_RANGES.map(([k,l])=>`<button type="button" role="tab" class="pchip${k===range?' on':''}" aria-selected="${k===range}" data-an-range="${k}">${l}</button>`).join('')}</div>`;
+ const tile=(lab,val,delta,series,col)=>`<div class="kpi"><span class="tri-lab">${lab}</span><b>${val}</b><div class="kpi-f">${delta||'<span></span>'}${anSpark(series,col)}</div></div>`;
+ const sx=anSeries(sp,'xp'),sc=anSeries(sp,'completion'),sb=anSeries(sp,'balance'),stt=anSeries(sp,'time');
+ const kpis=`<div class="panel tight an-kpis"><div class="kgrid">${tile('XP earned',fmtXp(st.xp),pv?anDelta(st.xp,pv.xp):'',sx,'#3E8E5F')}${tile('Completion',st.rate===null?'–':Math.round(st.rate)+'%',pv?anDelta(st.rate,pv.rate,'pts'):'',sc,'#3E8E5F')}${tile('Balance',st.balance===null?'–':st.balance,pv?anDelta(st.balance,pv.balance,'pts'):'',sb,'#0F3D2E')}${tile('Time logged',fmtHours(st.minutes),pv?anDelta(st.minutes,pv.minutes):'',stt,'#3E8E5F')}</div><p class="muted small an-vs">${pv?`Compared with ${shortDate(b.prev.start)} – ${shortDate(b.prev.end)}`:'All your history'} · ${st.done} of ${st.due} done</p></div>`;
+ const mchips=`<div class="mchips2" role="tablist" aria-label="Show">${[['xp','XP'],['completion','Done'],['time','Time'],['balance','Balance']].map(([k,l])=>`<button type="button" role="tab" class="${k===metric?'on':''}" aria-selected="${k===metric}" data-an-metric="${k}">${l}</button>`).join('')}</div>`;
+ const rows=anHabitRates(b.start,b.end,b.prev),ins=anInsights(st,pv,rows,b.start,b.end);
+ const trendSec=anSection('an:trend','Trend',{summary:buckets.unit==='day'?'Daily':buckets.unit==='week'?'Weekly':'Monthly',cls:'an-sec'},()=>mchips+anTrendChart(buckets,metric));
+ const insSec=anSection('an:insights','Insights',{summary:ins.length?`${ins.length}`:'',cls:'an-sec'},()=>anInsightsBody(ins));
+ const habSec=anSection('an:habits','Habits',{summary:rows.length?`${rows.length} habits`:'',actions:'<span class="muted small">by completion</span><span class="grow"></span>',cls:'an-sec'},()=>anHabitsBody(rows));
+ const conSec=anSection('an:consistency','Consistency',{summary:'Calendar, weekdays, times',cls:'an-sec'},()=>anConsistencyBody(b.start,b.end));
+ const balSec=anSection('an:balance','Balance',{summary:st.balance===null?'':`${st.balance} / 100`,cls:'an-sec'},()=>anBalanceBody(st));
+ const timeSec=anSection('an:time','Time',{summary:fmtHours(st.minutes),cls:'an-sec'},()=>anTimeBody(st));
+ const recSec=anSection('an:records','Records',{summary:'All time',cls:'an-sec'},()=>anRecordsBody());
+ return `<section class="page an-page"><div class="hh"><h2>Analytics</h2></div>${chips}${kpis}${trendSec}${insSec}${habSec}${conSec}${balSec}${timeSec}${recSec}</section>`;
+}
 const views={
  todo(){return todoScreen()},
  dashboard(){
@@ -1743,7 +1973,7 @@ const views={
  },
  habits(){return habitsTabView()},
  calendar(){const base=parseDate(state.selectedDate),first=new Date(base.getFullYear(),base.getMonth(),1,12),last=new Date(base.getFullYear(),base.getMonth()+1,0,12),start=(state.settings.weekStartsMonday?((first.getDay()+6)%7):first.getDay()),days=[];for(let i=0;i<start;i++)days.push(null);for(let d=1;d<=last.getDate();d++)days.push(dateKey(new Date(base.getFullYear(),base.getMonth(),d,12)));return `<section class="page"><div class="page-head"><div><div class="eyebrow">HISTORY</div><h2>${monthName(state.selectedDate)}</h2><p class="muted">Select a day to open its full checklist. You can add one-off habits and tasks here too.</p></div><div class="date-nav"><button class="btn" data-month="-1">←</button><button class="btn" data-month="0">Current month</button><button class="btn" data-month="1">→</button></div></div><div class="calendar"><div class="calendar-head">${(state.settings.weekStartsMonday?['Mon','Tue','Wed','Thu','Fri','Sat','Sun']:['Sun','Mon','Tue','Wed','Thu','Fri','Sat']).map(x=>`<b>${x}</b>`).join('')}</div><div class="calendar-grid">${days.map(k=>k?(()=>{const m=metrics(k,k),p=dailyStrictProgress(k);const dots=[...new Set(m.os.map(o=>o.habit.categoryId))].map(id=>cat(id)).filter(Boolean).slice(0,6).map(c=>`<i class="cal-dot" style="--cat:${esc(c.colour)}"></i>`).join('');return `<button class="cal-day ${k===todayKey()?'today':''} ${k===state.selectedDate?'selected':''}" data-cal-date="${k}"><span>${parseDate(k).getDate()}</span><strong>${m.scheduled?Math.round(p)+'%':'·'}</strong><div class="cal-dots">${dots}</div><small>${m.xp?m.xp.toFixed(0)+' XP':''}</small></button>`})():'<div></div>').join('')}</div></div>${dayListPanel(state.selectedDate,metrics(state.selectedDate,state.selectedDate).os,esc(fmtDate(state.selectedDate)))}</section>`},
- analytics(){const a=state.analytics,range=a.range==='custom'?'week':a.range,{start,end}=periodBounds(range,state.selectedDate),m=metrics(start,end),dist=activityDistribution(m.cs);const totalPreXp=positiveCompletions(m.cs).reduce((n,x)=>n+Number(x.preXp||0),0);const unitRows=dist.map(c=>{const target=a.units==='xp'?totalPreXp*c.target/100:c.target;const actual=a.units==='xp'?positiveCompletions(m.cs).filter(x=>x.categoryId===c.id).reduce((n,x)=>n+Number(x.preXp||0),0):c.activity;return `<tr><td>${categoryBadge(c)}</td><td>${a.units==='xp'?target.toFixed(1)+' XP':target.toFixed(1)+'%'}</td><td>${a.units==='xp'?actual.toFixed(1)+' XP':actual.toFixed(1)+'%'}</td><td>${c.xpShare.toFixed(1)}%</td><td>${c.timeShare.toFixed(1)}%</td><td>${c.countShare.toFixed(1)}%</td></tr>`}).join('');const hist=trend(range);return `<section class="page"><div class="page-head"><div><div class="eyebrow">BEHAVIOURAL ANALYTICS</div><h2>Analytics</h2><p class="muted">Every chart is based on source completion records and scheduled occurrences.</p></div><div class="filters"><select data-analytics="range"><option value="day" ${a.range==='day'?'selected':''}>Today</option><option value="week" ${a.range==='week'?'selected':''}>This week</option><option value="last7" ${a.range==='last7'?'selected':''}>Last 7 days</option><option value="month" ${a.range==='month'?'selected':''}>This month</option><option value="last28" ${a.range==='last28'?'selected':''}>Last 28 days</option><option value="year" ${a.range==='year'?'selected':''}>This year</option><option value="last365" ${a.range==='last365'?'selected':''}>Last 12 months</option><option value="overall" ${a.range==='overall'?'selected':''}>Overall</option></select><select data-analytics="metric"><option value="xp" ${a.metric==='xp'?'selected':''}>XP</option><option value="balance" ${a.metric==='balance'?'selected':''}>Balance</option><option value="completion" ${a.metric==='completion'?'selected':''}>Completion</option><option value="time" ${a.metric==='time'?'selected':''}>Time</option></select></div></div><div class="grid five">${statCard('XP',(range==='overall'?lifetimeXp():periodXp(start,end)).toFixed(1))}${statCard('Balance',fmtScore(balanceScore(m.cs)))}${statCard('Strict Completion',Math.round(m.strictCompletion)+'%')}${statCard('Planned',fmtM(m.planned))}${statCard('Actual',fmtM(m.actual))}</div><div class="panel"><div class="panel-head"><h3>Trend</h3><span class="muted">${fmtDate(start)} → ${fmtDate(end)}</span></div><div class="bars">${hist.map(x=>`<div class="bar-col"><div class="bar-value">${x.value}</div><div class="bar" style="height:${Math.max(4,Math.min(180,x.height))}px"></div><span>${esc(x.label)}</span></div>`).join('')}</div></div><div class="panel"><div class="panel-head"><h3>Target vs Actual Category Distribution</h3><select data-cat-units><option value="percent" ${a.units!=='xp'?'selected':''}>%</option><option value="xp" ${a.units==='xp'?'selected':''}>XP</option></select></div>${targetActualPieCharts(dist,a.units,totalPreXp,m.cs)}<div class="table-wrap"><table><thead><tr><th>Category</th><th>Target</th><th>Actual activity</th><th>XP share</th><th>Time share</th><th>Completion share</th></tr></thead><tbody>${unitRows||'<tr><td colspan="6">No data yet.</td></tr>'}</tbody></table></div></div><div class="grid two"><div class="panel"><h3>Planned vs Actual by Category</h3>${categoryTimeRows(m.os,m.cs)}</div><div class="panel"><h3>Habit Performance</h3>${habitPerformance(m.os,m.cs)}</div></div><div class="panel"><h3>Additional Insights</h3><div class="insight-grid">${insights(m).map(x=>`<div class="insight"><b>${esc(x.title)}</b><p>${esc(x.text)}</p></div>`).join('')}</div></div></section>`},
+ analytics(){return analyticsView()},
  achievements(){
   const earned=new Set(state.userAchievements.map(x=>x.achievementId));
   // Default (bundled) achievements were never user-deletable - only ones a user created
@@ -1755,7 +1985,7 @@ const views={
   return `<section class="page"><div class="page-head"><div><div class="eyebrow">MILESTONES</div><h2>Achievements</h2><p class="muted">${earnedCount} of ${state.achievements.length} earned. Default milestones are included, and you can create your own achievement rules.</p></div><button class="btn primary" data-new-ach>+ New achievement</button></div><div class="achievement-grid">${state.achievements.map(a=>`<div class="achievement ${earned.has(a.id)?'earned':''}"><div class="achievement-icon">${earned.has(a.id)?'✓':'○'}</div><div><b>${esc(a.name)}</b><p>${esc(a.description)}</p><small>${earned.has(a.id)?'Earned '+new Date(state.userAchievements.find(x=>x.achievementId===a.id).earnedAt).toLocaleDateString('en-GB'):'Not earned yet'}</small></div>${!defaultIds.has(a.id)?`<button class="btn danger" data-del-ach="${a.id}">Delete</button>`:''}</div>`).join('')}</div></section>`
  },
  streaks(){const habitStreaks=activeHabits().filter(h=>h.streakEnabled);return `<section class="page"><div class="page-head"><div><div class="eyebrow">CONSISTENCY</div><h2>Streaks</h2><p class="muted">Custom streaks below can be an overall "any completion" streak, a strict full-day streak, streaks scoped to a single category, and so on. Per-habit streaks (one per habit, with their own exempt weekdays/dates) are listed underneath - turn "Habit streak enabled" on for a habit to see it there.</p></div><button class="btn primary" data-new-streak>+ New streak</button></div><div class="grid two">${state.streaks.map(s=>streakCard(s)).join('')||'<div class="panel empty">No custom streaks defined yet.</div>'}</div><div class="page-head"><div><h3>Habit Streaks</h3><p class="muted">Managed per-habit; edit from here or from the Habits tab.</p></div><button class="btn" data-route2="habits">Manage habits</button></div><div class="grid two">${habitStreaks.map(habitStreakCard).join('')||'<div class="panel empty">No habits have streaks enabled.</div>'}</div></section>`},
- settings(){return `<section class="page"><div class="page-head"><div><div class="eyebrow">CONFIGURATION</div><h2>Settings</h2></div></div>${deviceSettingsPanels()}<div class="panel form-grid"><h3>Scoring & Weighting</h3><label class="full" style="display:flex;flex-direction:row;align-items:flex-start;gap:10px;font-weight:400;margin:0 0 6px"><input type="checkbox" id="set-dynamic-enabled" style="margin-top:3px;flex:none" ${state.settings.dynamicWeightingEnabled!==false?'checked':''}><span><b>Enable dynamic weighting</b> - turn this off to always score at plain base XP everywhere, ignoring every setting below.</span></label><fieldset id="weighting-subfields" style="display:contents;border:none;padding:0;margin:0" ${state.settings.dynamicWeightingEnabled===false?'disabled':''}><label>Weighting model<select id="set-weighting-model"><option value="ratio" ${state.settings.weightingModel!=='linear'?'selected':''}>Ratio-based (original)</option><option value="linear" ${state.settings.weightingModel==='linear'?'selected':''}>Balance-linear (new)</option></select></label><label>Maximum dynamic multiplier<input id="set-max" type="number" min="1" step="0.1" value="${state.settings.maxMultiplier}"></label><label>Weighting strength<select id="set-strength" ${state.settings.weightingModel==='linear'?'disabled':''}><option>Gentle</option><option ${state.settings.strength==='Moderate'?'selected':''}>Moderate</option><option ${state.settings.strength==='Strong'?'selected':''}>Strong</option></select></label><label>Linear sensitivity<input id="set-sensitivity" type="number" min="0" step="0.1" value="${state.settings.linearSensitivity}" ${state.settings.weightingModel==='linear'?'':'disabled'}></label><label>Weighting window (days)<input id="set-window" type="number" min="1" value="${state.settings.weightWindow}"></label><label>Minimum evidence completions<input id="set-evidence" type="number" min="0" value="${state.settings.minEvidence}"></label><label>Neglect threshold (missed completions)<input id="set-neglect" type="number" min="1" value="${state.settings.neglectThreshold}" ${state.settings.neglectThresholdLinked?'disabled':''}></label><label class="full" style="display:flex;flex-direction:row;align-items:flex-start;gap:10px;font-weight:400;margin:-4px 0 0"><input type="checkbox" id="set-neglect-linked" style="margin-top:3px;flex:none" ${state.settings.neglectThresholdLinked?'checked':''}><span>Use the same number as Minimum evidence completions</span></label><div class="notice full"><p style="margin-top:0"><b>Why dynamic weighting exists:</b> without it, the easiest way to raise your score would be to keep completing whichever habit you already do the most, even if that means a category you care about keeps falling further behind. Dynamic weighting corrects for that automatically, so a completion in a neglected category is worth a little more XP than the same completion in a category you're already over-investing in. Untick "Enable dynamic weighting" above at any time to switch this off everywhere and score at plain base XP instead.</p><p><b>Weighting model</b> chooses which formula turns "how far this category is from its target" into a multiplier. <b>Ratio-based</b> (the original model) compares target to activity as a ratio and sets a multiplier of (target ÷ activity)<sup>strength</sup> - it's scale-invariant, so a category at half its 4% target and one at half its 40% target get the same multiplier, and a category at 0% activity always saturates at the maximum multiplier regardless of how small its target is. <b>Balance-linear</b> instead moves the multiplier proportionally to the category's point-deviation from target (activity% − target%) - the same measure the Balance Score itself uses - so a bigger-target category that's badly neglected earns a bigger nudge than a small-target one in the same relative position, and nothing saturates purely from hitting 0% activity. "Weighting strength" (Gentle/Moderate/Strong = exponents 0.25/0.50/0.75) only applies to the ratio model; "Linear sensitivity" only applies to the balance-linear model - each is greyed out when its model isn't selected, so you can leave both configured and flip between models to compare them without losing either setup. Either way, "Maximum dynamic multiplier" above still clamps the result, and a category running below target gets a multiplier above 1× (a bonus) while one running above target gets a multiplier below 1× (a discount). Each completion's multiplier, the model that produced it and the target it was measured against are locked in permanently at the moment it's recorded, so past scores never change retroactively when you later edit settings, targets or switch models.</p><p><b>Minimum evidence completions</b> does two things, the same way under either model. First, it's a system-wide warm-up: with almost no completions logged anywhere yet, every category's multiplier stays neutral (1×), since there isn't enough data for the target-vs-activity comparison to mean much for anyone. Second, once there's enough data overall, it's a per-category requirement for a <i>discount</i> specifically - a category is only ever discounted once it has this many completions of its own in the window, never based on other categories' activity or too few of its own data points.</p><p style="margin-bottom:0"><b>Neglect threshold</b> controls the <i>bonus</i> side instead, and deliberately doesn't require a category's own completions - a neglected category's own completions are exactly what's missing, so requiring them first would mean it could never earn the encouragement it needs. Instead, a category with little or no completion evidence of its own ramps up proportionally toward its full bonus based on how many of its own scheduled occurrences have gone uncompleted in the window: 0 misses is neutral (1×), reaching this many misses earns the full computed bonus, and it scales smoothly in between - never an instant jump to the maximum multiplier. Tick "Use the same number as Minimum evidence completions" to keep one number for both, or untick it to tune them independently.</p></div></fieldset><button class="btn primary full" data-save-settings>Save settings</button></div>${penaltyModePanel()}<div class="panel"><h3>Category Balance</h3><label><input type="checkbox" id="auto-equal" ${state.settings.autoEqual?'checked':''}> Auto Equal Balance</label><p class="muted">When enabled, active categories share 100% equally. Otherwise category targets are normalised when saved.</p></div><div class="panel"><div class="panel-head"><h3>Holiday Mode</h3><button class="btn primary" data-new-holiday>+ Add holiday period</button></div><p class="muted">While any day falls inside a holiday period, it's treated as neutral everywhere scoring matters: no automatic non-completion penalties, no streak breaks, no dynamic weighting adjustment, and it's excluded from completion-percentage and Balance Score calculations. Habits still show up on those days and can optionally be completed for XP. Use the quick toggle on the Dashboard if you forgot to schedule one in advance.</p>${state.holidays.length?`<div class="mini-row-list">${state.holidays.slice().sort((a,b)=>b.start.localeCompare(a.start)).map(holidayRow).join('')}</div>`:'<div class="empty">No holiday periods yet.</div>'}</div><div class="panel form-grid"><h3>Overdue / Catch-Up</h3><label>Look-back window (days)<input id="set-catchup-window" type="number" min="1" value="${Math.max(1,Math.round(Number(state.settings.catchupWindowDays)||7))}"></label><label>Max shown per habit<input id="set-catchup-max" type="number" min="1" value="${Math.max(1,Math.round(Number(state.settings.catchupMaxPerHabit)||2))}"></label><p class="muted full" style="margin-bottom:0">Controls the "Overdue / catch-up" box on today's Day tab: how many days back it looks for missed, uncompleted habits, and how many of a single habit's misses it shows at once (always the most recent ones within that window). Dismissing an item there only hides it from this list going forward - it doesn't forgive it for streaks, penalties or scoring.</p><button class="btn primary full" data-save-catchup-settings>Save catch-up settings</button></div>${yearModePanel()}${dashboardCustomizationPanel()}<div class="panel"><h3>Data</h3><button class="btn" data-export>Export JSON</button> <button class="btn" data-import>Import JSON</button> <button class="btn danger" data-reset>Reset local data</button></div></section>`}
+ settings(){return `<section class="page"><div class="page-head"><div><div class="eyebrow">CONFIGURATION</div><h2>Settings</h2></div></div>${deviceSettingsPanels()}${feedbackPanel()}<div class="panel form-grid"><h3>Scoring & Weighting</h3><label class="full" style="display:flex;flex-direction:row;align-items:flex-start;gap:10px;font-weight:400;margin:0 0 6px"><input type="checkbox" id="set-dynamic-enabled" style="margin-top:3px;flex:none" ${state.settings.dynamicWeightingEnabled!==false?'checked':''}><span><b>Enable dynamic weighting</b> - turn this off to always score at plain base XP everywhere, ignoring every setting below.</span></label><fieldset id="weighting-subfields" style="display:contents;border:none;padding:0;margin:0" ${state.settings.dynamicWeightingEnabled===false?'disabled':''}><label>Weighting model<select id="set-weighting-model"><option value="ratio" ${state.settings.weightingModel!=='linear'?'selected':''}>Ratio-based (original)</option><option value="linear" ${state.settings.weightingModel==='linear'?'selected':''}>Balance-linear (new)</option></select></label><label>Maximum dynamic multiplier<input id="set-max" type="number" min="1" step="0.1" value="${state.settings.maxMultiplier}"></label><label>Weighting strength<select id="set-strength" ${state.settings.weightingModel==='linear'?'disabled':''}><option>Gentle</option><option ${state.settings.strength==='Moderate'?'selected':''}>Moderate</option><option ${state.settings.strength==='Strong'?'selected':''}>Strong</option></select></label><label>Linear sensitivity<input id="set-sensitivity" type="number" min="0" step="0.1" value="${state.settings.linearSensitivity}" ${state.settings.weightingModel==='linear'?'':'disabled'}></label><label>Weighting window (days)<input id="set-window" type="number" min="1" value="${state.settings.weightWindow}"></label><label>Minimum evidence completions<input id="set-evidence" type="number" min="0" value="${state.settings.minEvidence}"></label><label>Neglect threshold (missed completions)<input id="set-neglect" type="number" min="1" value="${state.settings.neglectThreshold}" ${state.settings.neglectThresholdLinked?'disabled':''}></label><label class="full" style="display:flex;flex-direction:row;align-items:flex-start;gap:10px;font-weight:400;margin:-4px 0 0"><input type="checkbox" id="set-neglect-linked" style="margin-top:3px;flex:none" ${state.settings.neglectThresholdLinked?'checked':''}><span>Use the same number as Minimum evidence completions</span></label><div class="notice full"><p style="margin-top:0"><b>Why dynamic weighting exists:</b> without it, the easiest way to raise your score would be to keep completing whichever habit you already do the most, even if that means a category you care about keeps falling further behind. Dynamic weighting corrects for that automatically, so a completion in a neglected category is worth a little more XP than the same completion in a category you're already over-investing in. Untick "Enable dynamic weighting" above at any time to switch this off everywhere and score at plain base XP instead.</p><p><b>Weighting model</b> chooses which formula turns "how far this category is from its target" into a multiplier. <b>Ratio-based</b> (the original model) compares target to activity as a ratio and sets a multiplier of (target ÷ activity)<sup>strength</sup> - it's scale-invariant, so a category at half its 4% target and one at half its 40% target get the same multiplier, and a category at 0% activity always saturates at the maximum multiplier regardless of how small its target is. <b>Balance-linear</b> instead moves the multiplier proportionally to the category's point-deviation from target (activity% − target%) - the same measure the Balance Score itself uses - so a bigger-target category that's badly neglected earns a bigger nudge than a small-target one in the same relative position, and nothing saturates purely from hitting 0% activity. "Weighting strength" (Gentle/Moderate/Strong = exponents 0.25/0.50/0.75) only applies to the ratio model; "Linear sensitivity" only applies to the balance-linear model - each is greyed out when its model isn't selected, so you can leave both configured and flip between models to compare them without losing either setup. Either way, "Maximum dynamic multiplier" above still clamps the result, and a category running below target gets a multiplier above 1× (a bonus) while one running above target gets a multiplier below 1× (a discount). Each completion's multiplier, the model that produced it and the target it was measured against are locked in permanently at the moment it's recorded, so past scores never change retroactively when you later edit settings, targets or switch models.</p><p><b>Minimum evidence completions</b> does two things, the same way under either model. First, it's a system-wide warm-up: with almost no completions logged anywhere yet, every category's multiplier stays neutral (1×), since there isn't enough data for the target-vs-activity comparison to mean much for anyone. Second, once there's enough data overall, it's a per-category requirement for a <i>discount</i> specifically - a category is only ever discounted once it has this many completions of its own in the window, never based on other categories' activity or too few of its own data points.</p><p style="margin-bottom:0"><b>Neglect threshold</b> controls the <i>bonus</i> side instead, and deliberately doesn't require a category's own completions - a neglected category's own completions are exactly what's missing, so requiring them first would mean it could never earn the encouragement it needs. Instead, a category with little or no completion evidence of its own ramps up proportionally toward its full bonus based on how many of its own scheduled occurrences have gone uncompleted in the window: 0 misses is neutral (1×), reaching this many misses earns the full computed bonus, and it scales smoothly in between - never an instant jump to the maximum multiplier. Tick "Use the same number as Minimum evidence completions" to keep one number for both, or untick it to tune them independently.</p></div></fieldset><button class="btn primary full" data-save-settings>Save settings</button></div>${penaltyModePanel()}<div class="panel"><h3>Category Balance</h3><label><input type="checkbox" id="auto-equal" ${state.settings.autoEqual?'checked':''}> Auto Equal Balance</label><p class="muted">When enabled, active categories share 100% equally. Otherwise category targets are normalised when saved.</p></div><div class="panel"><div class="panel-head"><h3>Holiday Mode</h3><button class="btn primary" data-new-holiday>+ Add holiday period</button></div><p class="muted">While any day falls inside a holiday period, it's treated as neutral everywhere scoring matters: no automatic non-completion penalties, no streak breaks, no dynamic weighting adjustment, and it's excluded from completion-percentage and Balance Score calculations. Habits still show up on those days and can optionally be completed for XP. Use the quick toggle on the Dashboard if you forgot to schedule one in advance.</p>${state.holidays.length?`<div class="mini-row-list">${state.holidays.slice().sort((a,b)=>b.start.localeCompare(a.start)).map(holidayRow).join('')}</div>`:'<div class="empty">No holiday periods yet.</div>'}</div><div class="panel form-grid"><h3>Overdue / Catch-Up</h3><label>Look-back window (days)<input id="set-catchup-window" type="number" min="1" value="${Math.max(1,Math.round(Number(state.settings.catchupWindowDays)||7))}"></label><label>Max shown per habit<input id="set-catchup-max" type="number" min="1" value="${Math.max(1,Math.round(Number(state.settings.catchupMaxPerHabit)||2))}"></label><p class="muted full" style="margin-bottom:0">Controls the "Overdue / catch-up" box on today's Day tab: how many days back it looks for missed, uncompleted habits, and how many of a single habit's misses it shows at once (always the most recent ones within that window). Dismissing an item there only hides it from this list going forward - it doesn't forgive it for streaks, penalties or scoring.</p><button class="btn primary full" data-save-catchup-settings>Save catch-up settings</button></div>${yearModePanel()}${dashboardCustomizationPanel()}<div class="panel"><h3>Data</h3><button class="btn" data-export>Export JSON</button> <button class="btn" data-import>Import JSON</button> <button class="btn danger" data-reset>Reset local data</button></div></section>`}
 };
 function trend(range){const {start,end}=periodBounds(range,state.selectedDate);let keys=[];const weeklyStep=range==='year'||range==='last365';if(range==='day')keys=[start];else{for(let k=start;k<=end;k=addDays(k,weeklyStep?7:1)){keys.push(k);if(keys.length>60)break}}const vals=keys.map(k=>{const m=metrics(k,weeklyStep?addDays(k,6):k);let v=state.analytics.metric==='balance'?balanceScore(m.cs):state.analytics.metric==='completion'?m.strictCompletion:state.analytics.metric==='time'?m.actual:m.xp;return {label:weeklyStep?parseDate(k).toLocaleDateString('en-GB',{month:'short',day:'numeric'}):parseDate(k).toLocaleDateString('en-GB',{day:'numeric',month:'short'}),value:typeof v==='number'?Math.round(v*10)/10:0}});const max=Math.max(...vals.map(x=>x.value),1);return vals.map(x=>({...x,height:x.value/max*180}))}
 function categoryTimeRows(os,cs){return activeCategories().map(c=>{const p=os.filter(o=>o.habit.categoryId===c.id).reduce((n,o)=>n+Number(o.habit.duration||0),0),a=actualMinutes(cs.filter(x=>x.categoryId===c.id));return `<div class="cat-line"><div>${categoryBadge(c)} <span>${fmtM(p)} planned / ${fmtM(a)} actual</span></div>${progressBar(p?a/p*100:0)}</div>`}).join('')}
@@ -2099,7 +2329,7 @@ function todoSubmit(form,formId){
 
 // ---- Welcome (first run on a device with no saved data) ----
 let onboardStep='welcome',onboardName='',onboardBusy=false,onboardError='',onboardPrefill=null;
-const APP_MARK=`<svg class="app-mark" viewBox="0 0 512 512" aria-hidden="true"><rect width="512" height="512" rx="115" fill="#0F3D2E"/><circle cx="256" cy="256" r="146" fill="none" stroke="#F7F1E6" stroke-opacity=".16" stroke-width="35"/><circle cx="256" cy="256" r="146" fill="none" stroke="#F7F1E6" stroke-width="35" stroke-linecap="round" stroke-dasharray="715 917" transform="rotate(-90 256 256)"/><circle cx="112.6" cy="228.6" r="21.6" fill="#E2B257"/><path d="M215.1 194L215.1 318M296.9 194L296.9 318M215.1 256L296.9 256" fill="none" stroke="#F7F1E6" stroke-width="35" stroke-linecap="round"/></svg>`;
+const APP_MARK=`<svg class="app-mark" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><rect width="512" height="512" rx="115" fill="#0F3D2E"/><circle cx="256" cy="256" r="146" fill="none" stroke="#F7F1E6" stroke-opacity=".16" stroke-width="35"/><circle cx="256" cy="256" r="146" fill="none" stroke="#F7F1E6" stroke-width="35" stroke-linecap="round" stroke-dasharray="716 917" transform="rotate(-90 256 256)"/><circle cx="112.6" cy="228.6" r="21.7" fill="#E2B257"/><path d="M169.0 182.0L247.0 182.0L247.0 189.0Q228.0 189.0 228.0 202.0L228.0 310.0Q228.0 323.0 247.0 323.0L247.0 330.0L169.0 330.0L169.0 323.0Q188.0 323.0 188.0 310.0L188.0 202.0Q188.0 189.0 169.0 189.0ZM265.0 182.0L343.0 182.0L343.0 189.0Q324.0 189.0 324.0 202.0L324.0 310.0Q324.0 323.0 343.0 323.0L343.0 330.0L265.0 330.0L265.0 323.0Q284.0 323.0 284.0 310.0L284.0 202.0Q284.0 189.0 265.0 189.0ZM227.0 243.5L285.0 243.5L285.0 268.5L227.0 268.5Z" fill="#F7F1E6"/></svg>`;
 function onboardingScreen(){
  const err=onboardError?`<div class="ob-error" role="alert">${esc(onboardError)}</div>`:'';
  if(onboardStep==='connect'){
@@ -2411,6 +2641,8 @@ function bind(){
    if(b.closest('#popover'))closePopover();
    try{
     if(d.holTag!==undefined&&!onboarding){const hol=currentHoliday();if(hol)openPopover(b,hol.end?`Holiday mode · until ${shortDate(hol.end)}`:'Holiday mode is on',[{icon:'x',label:'End holiday mode',attr:'data-toggle-holiday'}]);return;}
+    if(d.anRange&&!onboarding){state.analytics.range=d.anRange;render();return;}
+    if(d.anMetric&&!onboarding){state.analytics.metric=d.anMetric;render();return;}
     if(d.habitsTab&&!onboarding){dashUi.habitsTab=d.habitsTab;saveDashUi();render();return;}
     if(d.newMenu!==undefined&&!onboarding){openPopover(b,'Create',[{icon:'list',label:'New habit',attr:'data-new-habit'},{icon:'todo',label:'New task',attr:'data-new-task'},{icon:'palette',label:'New category',attr:'data-new-cat'}]);return;}
     if(d.habitMenu&&!onboarding){const h=habit(d.habitMenu);if(h)openPopover(b,h.name,[{icon:'edit',label:'Edit',attr:`data-edit-h="${esc(h.id)}"`},{icon:'repeat',label:'Schedules',attr:`data-sched="${esc(h.id)}"`},{icon:'flame',label:'Streak rules',attr:`data-streak="${esc(h.id)}"`},{icon:h.active?'pause':'repeat',label:h.active?'Pause':'Resume',attr:`data-hp-pause="${esc(h.id)}"`},{icon:'x',label:'Delete',attr:`data-del-h="${esc(h.id)}"`,cls:'danger'}]);return;}
@@ -2484,17 +2716,18 @@ function bind(){
      const [oid,date]=d.removeDay.split('|');
      const o=occurrences(date,date).find(x=>x.id===oid);
      if(!o||o.completion)return;
-     if(o.schedule.type==='ONE_OFF'){
-      if(confirm(`Remove ${o.habit.name} from ${fmtDate(o.date)}? This only removes this one-off entry for this day and does not affect the habit itself.`)){
-       const removedOverride=o.override,removedPenalties=purgePenaltiesFor(oid);
-       state.overrides=state.overrides.filter(x=>x.id!==removedOverride.id);save();render();
-       offerUndo(`Removed ${o.habit.name} from ${fmtDate(o.date)}.`,()=>{
-        state.overrides.push(removedOverride);state.completions.push(...removedPenalties);
-       });
-      }
-      return;
-     }
      removeDayModal(oid,date);return;
+    }
+    if(d.removeOneoff){
+     const [oid,date]=d.removeOneoff.split('|');
+     const o=occurrences(date,date).find(x=>x.id===oid);
+     if(!o||o.completion||!o.override)return closeModal();
+     const removedOverride=o.override,removedPenalties=purgePenaltiesFor(oid);
+     state.overrides=state.overrides.filter(x=>x.id!==removedOverride.id);save();closeModal();render();
+     offerUndo(`Removed ${o.habit.name} from ${shortDate(o.date)}.`,()=>{
+      state.overrides.push(removedOverride);state.completions.push(...removedPenalties);
+     });
+     return;
     }
     if(d.removeDayOnly){
      const [oid,date]=d.removeDayOnly.split('|');
@@ -2768,8 +3001,9 @@ function installModalDelegation(){
    if(formId==='complete-form'){
     const oid=form.oid.value,o=occurrences(oDateFor(oid),oDateFor(oid)).find(x=>x.id===oid)||occurrences(state.selectedDate,state.selectedDate).find(x=>x.id===oid)||findOccurrenceGlobal(oid);
     if(!o)return alert('Occurrence not found.');
-    const wasNew=!o.completion;
+    const wasNew=!o.completion,before=state.completions.slice();
     if(o.completion)editCompletion(o,form.actual.value,form.notes.value);else completeOccurrence(o,form.actual.value,form.notes.value,todayKey(),form.catchup.value==='1'?'CATCHUP':'SCHEDULED');
+    if(wasNew){const c=completionFor(o.id);if(c&&Number(c.ratio)>=1)markJustDone(o.id);rewardFeedback();offerUndo(`${o.habit.name} done.`,()=>{state.completions=before;justDone.delete(o.id)})}
     closeModal();render();if(wasNew)maybeAskTodoLink(o.habit);return;
    }
    if(formId==='ach-form'){
