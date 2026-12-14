@@ -31,6 +31,7 @@ const ICON_PATHS={
  grid:'<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
  sun:'<circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="5"/><line x1="12" y1="19" x2="12" y2="22"/><line x1="2" y1="12" x2="5" y2="12"/><line x1="19" y1="12" x2="22" y2="12"/><line x1="4.9" y1="4.9" x2="7" y2="7"/><line x1="17" y1="17" x2="19.1" y2="19.1"/><line x1="4.9" y1="19.1" x2="7" y2="17"/><line x1="17" y1="7" x2="19.1" y2="4.9"/>',
  list:'<path d="M3 6l2 2 3-3"/><line x1="11" y1="6" x2="21" y2="6"/><path d="M3 12l2 2 3-3"/><line x1="11" y1="12" x2="21" y2="12"/><path d="M3 18l2 2 3-3"/><line x1="11" y1="18" x2="21" y2="18"/>',
+ cloud:'<path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 11.3 3.4 3.4 0 0 0 7 18z"/>',
  cal:'<rect x="3" y="5" width="18" height="16" rx="2"/><line x1="16" y1="3" x2="16" y2="7"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="3" y1="10" x2="21" y2="10"/>',
  flame:'<path d="M12 2c1 3-3 4-3 8a3 3 0 0 0 6 0c0-1.5-1-2-1-3.5 1.5 1 3 3 3 6a5 5 0 0 1-10 0c0-5 3-6 5-10.5z"/>',
  chart:'<line x1="4" y1="20" x2="4" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="20" y1="20" x2="20" y2="14"/><line x1="2" y1="20" x2="22" y2="20"/>',
@@ -527,7 +528,7 @@ function ensureSyncBadge(){
  badge=document.createElement('button');
  badge.id='syncStatus';badge.className='sync-status';badge.type='button';badge.dataset.route2='settings';badge.title='Sync settings';
  badge.textContent=syncStatus.text||'Synced';badge.dataset.kind=syncStatus.kind||'ok';
- wrap.insertBefore(badge,btn);
+ wrap.insertBefore(badge,wrap.firstChild);
 }
 /* ---------------- end cloud sync ---------------- */
 
@@ -540,10 +541,11 @@ function schedulesFor(hid){return state.schedules.filter(s=>s.habitId===hid&&s.a
 function completionFor(oid){return state.completions.find(c=>c.occurrenceId===oid&&c.completionKind!=='PENALTY')}
 function overrideFor(oid){return state.overrides.find(o=>o.occurrenceId===oid)}
 // A holiday period has a start date and an optional end date; an empty/missing end means "ongoing until
-// toggled off". Every scoring-adjacent calculation in the app treats a holiday date as neutral: no
-// non-completion penalties, no streak breaks, no dynamic weighting adjustment, and it's excluded from
-// opportunity-based completion percentages and balance-score evidence - see isStreakExempt,
-// eligibleForStreak, weightingFor, activityDistribution, balanceScore, metrics and ensureMissedPenalties.
+// toggled off". A holiday can only help (v2.24: "done counts, skipped doesn't"): no non-completion
+// penalties, nothing missed ever breaks a streak or lowers a completion rate, and no dynamic weighting
+// adjustment. Anything you DO complete counts as normal - XP, time, completion rates, perfect days,
+// the Balance score, achievements, and it adds a day to streaks. See isStreakExempt, streakDayState,
+// weightingFor, countsForRate, isFullDay, metrics and ensureMissedPenalties.
 function holidaysCovering(date){return state.holidays.filter(h=>h.active!==false&&date>=h.start&&(!h.end||date<=h.end))}
 function isHoliday(date){return holidaysCovering(date).length>0}
 function currentHoliday(){return holidaysCovering(todayKey())[0]||null}
@@ -667,11 +669,11 @@ function metrics(start,end){
 }
 function metricsCompute(start,end){
  const os=occurrences(start,end),cs=csIn(start,end),real=positiveCompletions(cs),completed=real.length;
- // Occurrences on a holiday date still appear in `os` (so the day's habit list still shows them and
- // they can optionally be completed for bonus XP while away), but they're excluded from every
- // opportunity-based stat below - strict/any completion percentages and the scheduled-opportunity
- // denominator - so a holiday period never drags down completion rates the way a genuine miss would.
- const counted=os.filter(o=>!isHoliday(o.date));
+ // Occurrences on a holiday date still appear in `os`. For the opportunity-based stats below (strict/any
+ // completion percentages and the scheduled-opportunity denominator) a holiday occurrence counts only
+ // if something was done (v2.24: "done counts, skipped doesn't"), so a holiday can help these rates
+ // but never drags them down the way a genuine miss would.
+ const counted=os.filter(o=>o.completion||!isHoliday(o.date));
  const strict=counted.length?counted.filter(o=>o.completion&&Number(o.completion.ratio)>=1).length:0;
  const anyDone=counted.length?counted.filter(o=>o.completion).length:0;
  return {os,cs,real,planned:plannedMinutes(os),actual:actualMinutes(real),xp:cs.reduce((n,c)=>n+Number(c.finalXp||0),0),preXp:cs.reduce((n,c)=>n+Number(c.preXp||0),0),completed,full:strict,scheduled:counted.length,strictCompletion:counted.length?strict/counted.length*100:0,anyCompletion:counted.length?anyDone/counted.length*100:0};
@@ -704,9 +706,10 @@ function activityDistribution(cs){
  // time-share already come out to 0 naturally for such a record, but completion-count-share previously
  // counted the record's mere existence, letting a genuinely-empty completion register nonzero activity
  // for its category. Filtering to ratio>0 keeps all three dimensions consistent with "real activity".
- // Completions dated during a holiday period are excluded outright, so a break never counts as evidence
- // either for its own balance/weighting or for any other day's.
- cs=positiveCompletions(cs).filter(c=>Number(c.ratio)>0&&!isHoliday(c.date));
+ // v2.24: things done on holiday count towards the Balance score like any other day (done counts,
+ // skipped doesn't). Dynamic weighting still ignores holiday completions - weightingFor() filters them
+ // out before calling this.
+ cs=positiveCompletions(cs).filter(c=>Number(c.ratio)>0);
  const cats=activeCategories(),tx=cs.reduce((n,c)=>n+Number(c.preXp||0),0),tt=actualMinutes(cs),tc=cs.length;
  // Each of the three dimensions (XP share / actual-time share / completion-count share) is only
  // meaningful when its denominator is non-zero. If e.g. nothing timed has been completed yet, the
@@ -715,7 +718,7 @@ function activityDistribution(cs){
  // evidence, so a category with 100% of the (available) evidence reads as 100% activity, not partial.
  const activeWeight=(tx>0?.4:0)+(tt>0?.4:0)+(tc>0?.2:0)||1;
  return cats.map(c=>{const x=cs.filter(v=>v.categoryId===c.id),xp=x.reduce((n,v)=>n+Number(v.preXp||0),0),time=actualMinutes(x),count=x.length,a=(tx>0?.4/activeWeight*(xp/tx):0)+(tt>0?.4/activeWeight*(time/tt):0)+(tc>0?.2/activeWeight*(count/tc):0);return {...c,activity:a*100,xpShare:tx?xp/tx*100:0,timeShare:tt?time/tt*100:0,countShare:tc?count/tc*100:0}})}
-function balanceScore(cs){if(!positiveCompletions(cs).filter(c=>Number(c.ratio)>0&&!isHoliday(c.date)).length)return null;const d=activityDistribution(cs);if(!d.length)return null;const sum=d.reduce((n,c)=>n+Math.abs(c.activity/100-c.target/100),0);return clamp(Math.round((1-.5*sum)*100),0,100)}
+function balanceScore(cs){if(!positiveCompletions(cs).filter(c=>Number(c.ratio)>0).length)return null;const d=activityDistribution(cs);if(!d.length)return null;const sum=d.reduce((n,c)=>n+Math.abs(c.activity/100-c.target/100),0);return clamp(Math.round((1-.5*sum)*100),0,100)}
 function fmtScore(v){return v===null||v===undefined?'N/A':v+'/100'}
 function weightingFor(h,date){
  // Global master switch: with this off, dynamic weighting never applies anywhere - not for any
@@ -952,7 +955,15 @@ function habitStreakCompute(hid){
  }
  return {current,longest,recent:recent.reverse()};
 }
-function eligibleForStreak(def,k){if(isHoliday(k))return false;const dow=parseDate(k).getDay();if(!(def.includedDays||[0,1,2,3,4,5,6]).includes(dow))return false;if((def.excludedDates||[]).includes(k))return false;return true}
+function eligibleForStreak(def,k,holidayOk){if(!holidayOk&&isHoliday(k))return false;const dow=parseDate(k).getDay();if(!(def.includedDays||[0,1,2,3,4,5,6]).includes(dow))return false;if((def.excludedDates||[]).includes(k))return false;return true}
+// A day's result for a streak: true (rule met), false (missed - breaks it) or null (neutral). Holiday
+// days (v2.24) add a day when the rule was met and are otherwise neutral - they never break a streak.
+function streakDayState(def,k,byDate){
+ if(!eligibleForStreak(def,k,true))return null;
+ const met=streakDayMet(def,byDate[k]||[]);
+ if(met===false&&isHoliday(k))return null;
+ return met;
+}
 function streakOccurrenceFilter(def,os){
  if(def.scope==='CATEGORY'&&def.categoryId)os=os.filter(o=>o.habit.categoryId===def.categoryId);
  return os.filter(o=>{if((def.excludedHabits||[]).includes(o.habit.id))return false;if((def.includedHabits||[]).length&&!def.includedHabits.includes(o.habit.id))return false;return true});
@@ -989,16 +1000,15 @@ function computeStreakCompute(def){
  for(const o of all)(byDate[o.date]=byDate[o.date]||[]).push(o);
  let longest=0,run=0;
  for(let k=horizonStart;k<=today;k=addDays(k,1)){
-  if(!eligibleForStreak(def,k))continue;
-  const met=streakDayMet(def,byDate[k]||[]);
+  const met=streakDayState(def,k,byDate);
   if(met===null)continue;
   if(met){run++;longest=Math.max(longest,run)}
   else if(k!==today)run=0;
  }
  let current=0,k=today;
  for(let guard=0;guard<3650&&k>=horizonStart;guard++){
-  if(eligibleForStreak(def,k)){
-   const met=streakDayMet(def,byDate[k]||[]);
+  {
+   const met=streakDayState(def,k,byDate);
    if(met!==null){
     if(k===today&&!met){/* today not yet met: neutral, don't break */}
     else if(met)current++;
@@ -1011,7 +1021,7 @@ function computeStreakCompute(def){
  for(let i=6;i>=0;i--){
   const d=addDays(today,-i);
   let status='rest';
-  if(d>=horizonStart&&eligibleForStreak(def,d)){const met=streakDayMet(def,byDate[d]||[]);if(met===true)status='done';else if(met===false)status=d===today?'today':'miss'}
+  if(d>=horizonStart&&eligibleForStreak(def,d,true)){const met=streakDayState(def,d,byDate);if(met===true)status='done';else if(met===false)status=d===today?'today':'miss'}
   else if(d===today)status='today';
   week.push({date:d,status});
  }
@@ -1045,6 +1055,8 @@ function ensureAchievementProgress(){
  const sig=achievementCheckSignature();
  if(sig===lastAchievementSignature)return; // nothing achievement-relevant changed since last check
  lastAchievementSignature=sig;
+ const live=achStateRef===state;achStateRef=state;
+ const newly=[];
  const earned=new Set(state.userAchievements.map(x=>x.achievementId));
  const xp=lifetimeXp(), comps=state.completions.length, os=overallStreak(), active=activeCategories();
  // Shared across several of the newer achievement types below (task/weekend/distinct-habit
@@ -1077,13 +1089,18 @@ function ensureAchievementProgress(){
   else if(a.type==='DISTINCT_HABITS_COMPLETED')ok=new Set(posComps.map(c=>c.habitId)).size>=a.target; // breadth: how many different habits/tasks have ever been completed at least once, not how many times
   if(ok){
    state.userAchievements.push({id:uid('ua'),achievementId:a.id,earnedAt:timeNow()});
+   newly.push(a);
    if(a.type==='PERSONAL_BEST_XP')a.target=Math.max(a.target||0,Math.max(...uniqueDates().map(d=>dailyXp(d)),0));
   }
  }
+ // Celebrate what was just earned: up to three in a row; a bigger batch (e.g. after importing old
+ // history) celebrates only its hardest one rather than a long string of pop-ups.
+ if(live&&!onboarding&&newly.length){const tiers=achTiers(state.achievements),rank=a=>'bsge'.indexOf(tiers.get(a.id)||'g');achQueue.push(...(newly.length<=3?newly:[newly.slice().sort((x,y)=>rank(y)-rank(x)||Number(y.target||0)-Number(x.target||0))[0]]).map(a=>a.id))}
  save();
 }
 function uniqueDates(){return [...new Set(state.completions.map(c=>c.date))]}
-function historicalFullDays(){const dates=uniqueDates();return dates.filter(d=>dailyStrictProgress(d)>=100).length}
+function isFullDay(k){if(!isHoliday(k))return dailyStrictProgress(k)>=100;const os=metrics(k,k).os;return os.length>0&&os.every(occDone)}
+function historicalFullDays(){const dates=uniqueDates();return dates.filter(isFullDay).length}
 
 function scheduleText(s){const dayNames=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];switch(s.type){case'DAILY':return `Every day${s.time?' at '+s.time:''}`;case'EVERY_X_DAYS':return `Every ${s.interval} day${s.interval==1?'':'s'}${s.time?' at '+s.time:''}`;case'WEEKLY':return `${(s.days||[]).sort().map(d=>dayNames[d]).join(', ')}${s.time?' at '+s.time:''}`;case'EVERY_X_WEEKS':return `Every ${s.interval} week${s.interval==1?'':'s'}: ${(s.days||[]).sort().map(d=>dayNames[d]).join(', ')}${s.time?' at '+s.time:''}`;case'MONTHLY':return `Day ${s.dayOfMonth} every ${s.interval} month${s.interval==1?'':'s'}${s.time?' at '+s.time:''}`;case'SPECIFIC_DATE':return `${fmtDate(s.specificDate)}${s.time?' at '+s.time:''}`;default:return 'One-off'}}
 function schedulePreview(hid){const ss=schedulesFor(hid);if(!ss.length)return 'No schedule';return ss.map(scheduleText).join(' · ')}
@@ -1120,12 +1137,13 @@ function normaliseTargets(pinnedId){
 /* ---- Bottom nav "More" sheet: Calendar, Streaks and Achievements live here so the five main tabs
    get proper room on a phone. The More button lights up while one of those pages is open. ---- */
 const MORE_ROUTES=[['calendar','cal','Calendar'],['streaks','flame','Streaks'],['achievements','trophy','Achievements']];
+function moreSummary(r){try{if(r==='calendar')return 'Your month, day by day';if(r==='streaks'){const n=overallStreak();return `${primaryOverallStreakDef().name} ${n} day${n===1?'':'s'}`}if(r==='achievements'){const e=new Set(state.userAchievements.map(x=>x.achievementId));return `${state.achievements.filter(a=>e.has(a.id)).length} of ${state.achievements.length} earned`}}catch{}return ''}
 function setMoreSheet(open){
  const el=$('moreSheet'),btn=document.querySelector('[data-more-nav]');
  if(btn)btn.setAttribute('aria-expanded',String(!!open));
  if(!open){if(el)el.remove();return}
  if(el)return;
- document.body.insertAdjacentHTML('beforeend',`<div class="more-sheet" id="moreSheet" role="menu" aria-label="More pages">${MORE_ROUTES.map(([r,i,l])=>`<button role="menuitem" class="more-item${state.route===r?' active':''}" data-route="${r}">${iconSvg(i)}<span>${l}</span></button>`).join('')}</div>`);
+ document.body.insertAdjacentHTML('beforeend',`<div class="more-sheet" id="moreSheet" role="menu" aria-label="More pages">${MORE_ROUTES.map(([r,i,l])=>`<button role="menuitem" class="more-item${state.route===r?' active':''}" data-route="${r}">${iconSvg(i)}<span class="mi-t">${l}<small>${esc(moreSummary(r))}</small></span></button>`).join('')}</div>`);
 }
 // Text that doesn't fit its slot scrolls round in a loop (a ticker) instead of being cut off with "…".
 // Only elements marked data-marquee are measured, once per draw.
@@ -1187,7 +1205,7 @@ function render(){
  if(outer){passCache=new Map();occIdxCache=null}
  renderPassDepth++;
  try{
-  ensureAchievementProgress();if(!views[state.route])state.route='dashboard';$('main').innerHTML=views[state.route]();document.querySelectorAll('[data-route]').forEach(b=>b.classList.toggle('active',b.dataset.route===state.route));syncMoreNav();syncHolidayBar();if(state.route==='dashboard')applyMarquees();bind();save();
+  ensureAchievementProgress();if(!views[state.route])state.route='dashboard';$('main').innerHTML=views[state.route]();document.querySelectorAll('[data-route]').forEach(b=>b.classList.toggle('active',b.dataset.route===state.route));syncMoreNav();syncHolidayBar();$('calBtn')?.classList.toggle('on',state.route==='calendar');queueAchievementPopups();if(state.route==='dashboard')applyMarquees();bind();save();
  }finally{
   renderPassDepth--;
   if(outer){passCache=null;occIdxCache=null}
@@ -1779,7 +1797,10 @@ function anBuckets(start,end){
  return {unit:'month',list:out};
 }
 // Completion rate over what was actually due: past occurrences plus anything already done today.
-function anDue(os,today){return os.filter(o=>o.date<today||o.completion)}
+// What a rate is measured over: past occurrences plus anything already done today. On holiday days only
+// things that were done count (v2.24), so holidays can help a rate but never pull it down.
+const countsForRate=(o,today)=>!!o.completion||(o.date<today&&!isHoliday(o.date));
+function anDue(os,today){return os.filter(o=>countsForRate(o,today))}
 function anStats(start,end,isOverall=false){
  const m=metrics(start,end),today=todayKey(),due=anDue(m.os,today),done=due.filter(occDone).length;
  return {m,xp:isOverall?lifetimeXp():periodXp(start,end),rate:due.length?done/due.length*100:null,due:due.length,done,balance:balanceScore(m.cs),minutes:m.actual,planned:m.planned};
@@ -1851,7 +1872,7 @@ function anHabitsBody(rows){
 function anConsistencyBody(start,end){
  const today=todayKey(),mon=!!state.settings.weekStartsMonday,dow=parseDate(today).getDay(),off=mon?(dow+6)%7:dow,gridStart=addDays(today,-off-77);
  const all=metrics(gridStart,today).os,byDay=new Map();
- for(const o of all){const r=byDay.get(o.date)||{t:0,d:0};if(o.date<today||o.completion){r.t++;if(occDone(o))r.d++}byDay.set(o.date,r)}
+ for(const o of all){const r=byDay.get(o.date)||{t:0,d:0};if(countsForRate(o,today)){r.t++;if(occDone(o))r.d++}byDay.set(o.date,r)}
  const order=mon?[1,2,3,4,5,6,0]:[0,1,2,3,4,5,6],names=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
  let rows='';
  for(let r=0;r<7;r++){let cells='';for(let w=0;w<12;w++){const k=addDays(gridStart,w*7+r),x=byDay.get(k);let cls='',op='';if(k>today)cls=' fut';else if(!x||!x.t)cls=' none';else op=` style="opacity:${(.15+.85*x.d/x.t).toFixed(2)}"`;cells+=`<i class="hm-c${cls}"${op} title="${esc(fmtDate(k))}${x&&x.t?`: ${x.d} of ${x.t} done`:''}"></i>`}rows+=`<div class="hm-row"><span>${r%2===0?names[order[r]][0]:''}</span>${cells}</div>`}
@@ -2033,6 +2054,330 @@ function calendarView(){
  return `<section class="page cal-page">${calHeader(b,today)}${calSummary(b,days,today)}${grid}${calDayPanel(selD,today)}${cur?calComingUp(today):''}</section>`;
 }
 
+/* ---------------- Streaks tab (v2.24, S1): main streak hero, your streaks, habit streaks ---------------- */
+const STREAK_MILESTONES=[3,7,14,21,30,50,60,90,100,150,180,200,250,300,365];
+function nextMilestone(n){for(const m of STREAK_MILESTONES)if(m>n)return m;return (Math.floor(n/365)+1)*365}
+const plural=(n,w)=>`${n} ${w}${n===1?'':'s'}`;
+// Day-by-day results for a custom streak: done / miss / hol (holiday, nothing done) / excl (excluded
+// date) / rest (nothing that counts that day) / today (not done yet) / fut.
+function streakHistory(def,start,end){
+ const today=todayKey(),os=streakOccurrenceFilter(def,occurrences(start,end<today?end:today)),byDate={},out=[];
+ for(const o of os)(byDate[o.date]=byDate[o.date]||[]).push(o);
+ for(let k=start;k<=end;k=addDays(k,1)){
+  let st;
+  if(k>today)st='fut';
+  else if((def.excludedDates||[]).includes(k))st='excl';
+  else{const m=streakDayState(def,k,byDate);st=m===true?'done':m===false?(k===today?'today':'miss'):isHoliday(k)?'hol':k===today?'today':'rest'}
+  out.push({k,st});
+ }
+ return out;
+}
+function habitStreakHistory(h,start,end){
+ const today=todayKey(),by=new Map(occurrences(start,end<today?end:today,h.id).map(o=>[o.date,o])),out=[];
+ for(let k=start;k<=end;k=addDays(k,1)){
+  const o=by.get(k);let st;
+  if(k>today)st='fut';else if(o&&occDone(o))st='done';else if(isHoliday(k))st='hol';else if(!o)st='rest';else if(isStreakExempt(h,k))st='excl';else if(k===today)st='today';else st='miss';
+  out.push({k,st});
+ }
+ return out;
+}
+// The date the current run started: walk back from today counting `current` completed days.
+function streakStarted(hist,current){if(!current)return null;let n=0;for(let i=hist.length-1;i>=0;i--){if(hist[i].st==='done'){n++;if(n===current)return hist[i].k}else if(hist[i].st==='miss')break}return null}
+function streakRuleText(def){
+ const days=def.includedDays||[0,1,2,3,4,5,6],names=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+ const scope=def.scope==='CATEGORY'?(cat(def.categoryId)?.name||'One category'):'';
+ const rule=def.rule==='STRICT_FULL_DAY'?'Every habit done':def.rule==='ALL_COMPLETION'?'All its habits done':'Anything done';
+ return [scope,rule,days.length===7?'every day':days.slice().sort().map(i=>names[i]).join(', ')].filter(Boolean).join(' · ');
+}
+const STREAK_ST_LABEL={done:'Done',miss:'Missed',hol:'Holiday',excl:'Excluded',rest:'Nothing due',today:'Today',fut:''};
+function streakStrip(hist){return `<div class="l14" aria-hidden="true">${hist.map(x=>`<i class="${x.st}" title="${esc(shortDay(x.k))}: ${STREAK_ST_LABEL[x.st]}"></i>`).join('')}</div>`}
+function flameChip(n){return `<span class="flc${n?'':' off'}">${iconSvg('flame')}${n}</span>`}
+function streakHero(def){
+ const today=todayKey(),{current,longest}=computeStreak(def),hist=streakHistory(def,addDays(today,-13),today),t=hist[13].st;
+ const rec=current>0&&current>=longest,nm=nextMilestone(current),prev=STREAK_MILESTONES.filter(m=>m<=current).pop()||0;
+ const status=t==='done'?`Today's done ${iconSvg('tick')}`:t==='hol'?'On holiday today':t==='rest'||t==='excl'?'Nothing due today':'<b class="amb">Not done yet today</b>';
+ return `<div class="panel sk-hero" role="button" tabindex="0" data-streak-open="c:${esc(def.id)}" aria-label="${esc(def.name)}: ${plural(current,'day')}"><div class="skh-top"><span class="skh-fl">${iconSvg('flame')}</span><div class="skh-n"><span class="tri-lab">${esc(def.name)}</span><b>${current}<small> day${current===1?'':'s'}</small></b></div><span class="grow"></span>${rec?`<span class="rec-tag">${iconSvg('award')}Your record</span>`:`<span class="muted small">Best ${longest}</span>`}</div>
+<div class="skh-sub">${esc(streakRuleText(def))} · ${status}</div>${streakStrip(hist)}<div class="l14-leg"><span><i class="done"></i>Done</span><span><i class="miss"></i>Missed</span><span><i class="hol"></i>Holiday</span><span class="grow"></span><span>last 14 days</span></div>
+<div class="skh-next"><div class="skn-t"><span>Next milestone <b>${nm} days</b></span><span class="muted">${nm-current} to go</span></div><div class="skn-bar"><i style="width:${((current-prev)/(nm-prev)*100).toFixed(1)}%"></i></div></div></div>`;
+}
+function streaksView(){
+ const today=todayKey(),main=primaryOverallStreakDef(),others=state.streaks.filter(s=>s!==main&&s.id!==main.id);
+ const otherRows=others.map(s=>{const {current,longest}=computeStreak(s),c=s.scope==='CATEGORY'?cat(s.categoryId):null;return `<div class="sk-row" role="button" tabindex="0" data-streak-open="c:${esc(s.id)}"><span class="cat-ic" style="--c:${esc(c?.colour||'#E0662E')}">${c?`<svg class="hi"><use href="#hi-${resolveCategoryIconId(c)}"></use></svg>`:iconSvg('flame')}</span><span class="lr-main"><b>${esc(s.name)}</b><small>${esc(streakRuleText(s))} · best ${longest}</small></span>${flameChip(current)}${iconSvg('right','chev-r')}</div>`}).join('');
+ const hs=activeHabits().filter(h=>h.streakEnabled).map(h=>({h,s:habitStreak(h.id),o:occurrences(today,today,h.id)[0]})).sort((a,b)=>b.s.current-a.s.current||b.s.longest-a.s.longest||a.h.name.localeCompare(b.h.name));
+ const habRows=hs.map(({h,s,o})=>{const c=cat(h.categoryId),done=o&&occDone(o),due=o&&!done&&!isHoliday(today)&&!isStreakExempt(h,today);
+  return `<div class="hs-r" role="button" tabindex="0" data-streak-open="h:${esc(h.id)}" aria-label="${esc(h.name)}: ${plural(s.current,'day')}, best ${s.longest}"><span class="cat-ic" style="--c:${esc(c?.colour||'#94a3b8')}">${habitIconSvg(h)}</span><span class="lr-main"><b><span class="nm">${esc(h.name)}</span>${due?'<span class="due">Due today</span>':done?`<span class="okd" title="Done today">${iconSvg('tick')}</span>`:''}</b><span class="hs-bar"><i style="width:${s.longest?Math.min(100,s.current/s.longest*100).toFixed(0):0}%;background:${esc(c?.colour||'#3E8E5F')}"></i></span><small>Best ${plural(s.longest,'day')}</small></span>${flameChip(s.current)}</div>`}).join('');
+ return `<section class="page streaks-page"><div class="dhead"><div class="dhead-t"><h2>Streaks</h2></div><button class="pill-btn" data-new-streak>${iconSvg('plus')}New streak</button></div>${streakHero(main)}${others.length?`<div class="sgrp">Your streaks</div><div class="panel sp">${otherRows}</div>`:''}<div class="panel"><div class="panel-head lh"><h3>Habit streaks</h3><span class="grow"></span>${hs.length?'<span class="muted small">by current</span>':''}</div>${habRows||'<div class="empty">No habits have a streak turned on.</div>'}<p class="muted small cap">Turn a habit's streak on or off, and set its rest days, from its page in the Habits tab.</p></div></section>`;
+}
+// Tapping a streak: its numbers, the last five weeks, and what can be changed.
+function streakSheet(ref){
+ const [kind,id]=ref.split('|').join(':').split(':'),today=todayKey(),mon=!!state.settings.weekStartsMonday,dow=parseDate(today).getDay();
+ const gridStart=addDays(today,-(mon?(dow+6)%7:dow)-28),gridEnd=addDays(gridStart,34);
+ let title,cur,best,hist,rows,icon,histLong;
+ if(kind==='h'){
+  const h=habit(id);if(!h)return;const s=habitStreak(id);title=h.name;cur=s.current;best=s.longest;
+  hist=habitStreakHistory(h,gridStart,gridEnd);histLong=habitStreakHistory(h,addDays(today,-(cur*4+60)),today);
+  const ex=(h.streakExemptDates||[]).length+(h.streakExemptDays||[]).length;
+  const c=cat(h.categoryId);icon=`<span class="cat-ic big" style="--c:${esc(c?.colour||'#94a3b8')}">${habitIconSvg(h)}</span>`;
+  rows=`<button type="button" class="set-row" data-streak="${esc(id)}">${iconSvg('sliders')}<span><b>Rest days &amp; skipped dates</b><small>${ex?plural(ex,'rest day or date'):'None'}: these never break the streak</small></span>${iconSvg('right','chev-r')}</button><button type="button" class="set-row" data-hp-open="${esc(id)}">${habitIconSvg(h)}<span><b>Open ${esc(h.name)}</b><small>Its schedule, stats and settings</small></span>${iconSvg('right','chev-r')}</button>`;
+ }else{
+  const def=state.streaks.find(s=>s.id===id)||(primaryOverallStreakDef().id===id?primaryOverallStreakDef():null);if(!def)return;
+  const r=computeStreak(def);title=def.name;cur=r.current;best=r.longest;
+  hist=streakHistory(def,gridStart,gridEnd);histLong=streakHistory(def,addDays(today,-(cur*4+60)),today);icon=`<span class="skh-fl sm">${iconSvg('flame')}</span>`;
+  const ex=(def.excludedDates||[]).length,stored=state.streaks.some(s=>s.id===def.id);
+  rows=stored?`<button type="button" class="set-row" data-edit-streak="${esc(def.id)}">${iconSvg('sliders')}<span><b>What counts</b><small>${esc(streakRuleText(def))}</small></span>${iconSvg('right','chev-r')}</button><button type="button" class="set-row" data-streak-dates="${esc(def.id)}">${iconSvg('x')}<span><b>Excluded dates</b><small>${ex?plural(ex,'date'):'None'}: days that never count either way</small></span>${iconSvg('right','chev-r')}</button><div class="ssh-foot"><button type="button" class="link-dim2 red" data-del-streak="${esc(def.id)}">Delete streak</button></div>`:'';
+ }
+ const started=streakStarted(histLong,cur);
+ const heads=(mon?[1,2,3,4,5,6,0]:[0,1,2,3,4,5,6]).map(i=>`<span class="scal-h">${WEEKDAYS[i][0]}</span>`).join('');
+ const cal=`<div class="scal" role="img" aria-label="The last five weeks">${heads}${hist.map(x=>`<i class="${x.st}" title="${esc(shortDay(x.k))}: ${STREAK_ST_LABEL[x.st]}">${parseDate(x.k).getDate()}</i>`).join('')}</div><div class="l14-leg"><span><i class="done"></i>Done</span><span><i class="miss"></i>Missed</span><span><i class="hol"></i>Holiday</span><span><i class="excl"></i>Excluded / rest</span></div>`;
+ const sub=cur&&cur>=best?`${plural(cur,'day')} · your best ever`:`${plural(cur,'day')} · best ${best}`;
+ sheet(title,`${sheetHead(title,sub,icon)}<div class="ssh-stats"><div><span class="tri-lab">Current</span><b>${cur}</b></div><div><span class="tri-lab">Best</span><b>${best}</b></div><div><span class="tri-lab">Started</span><b>${started?shortDate(started):'–'}</b></div></div>${cal}<div class="ssh-rows">${rows}</div>`);
+}
+
+/* ---------------- Achievements tab (v2.24, A1): badges in families, progress, Next up ---------------- */
+const ACH_FAMILIES=[['xp','XP & levels','bolt',['XP','LEVEL','PERSONAL_BEST_XP']],['streaks','Streaks','flame',['OVERALL_STREAK','BEST_HABIT_STREAK']],['done','Completions','check',['COUNT_COMPLETIONS','COUNT_TASK_COMPLETIONS','WEEKEND_COMPLETIONS','DISTINCT_HABITS_COMPLETED']],['days','Full days','star',['FULL_DAY']],['time','Time & categories','clock',['CATEGORY_TIME','CATEGORY_XP','EVERY_CATEGORY']],['balance','Balance','target',['BALANCE_PERIOD']],['other','Other','award',[]]];
+const ACH_FOLDED_BY_DEFAULT=['ach:done','ach:days','ach:time','ach:balance','ach:other'];
+const TIER_NAMES={b:'Bronze',s:'Silver',g:'Gold',e:'Emerald'};
+function achFamily(a){return ACH_FAMILIES.find(f=>f[3].includes(a.type))||ACH_FAMILIES[ACH_FAMILIES.length-1]}
+// Bronze → silver → gold → emerald by how hard it is compared with others of the same kind.
+function achTiers(list){
+ const byType=new Map(),out=new Map();
+ for(const a of list){if(!byType.has(a.type))byType.set(a.type,[]);byType.get(a.type).push(a)}
+ for(const arr of byType.values()){arr.sort((x,y)=>Number(x.target||0)-Number(y.target||0));arr.forEach((a,i)=>out.set(a.id,arr.length<2?'g':'bsge'[Math.min(3,Math.floor(i/arr.length*4))]))}
+ return out;
+}
+// Where you are on each achievement: value / target in its own units. Shared figures are worked out
+// once per draw and only when something needs them.
+function achProgressCtx(){
+ const memo={};const get=(k,f)=>k in memo?memo[k]:(memo[k]=f());
+ const pos=()=>get('pos',()=>positiveCompletions(state.completions));
+ return {
+  xp:()=>get('xp',lifetimeXp),
+  comps:()=>state.completions.length,
+  streak:()=>get('os',overallStreak),
+  fullDays:()=>get('fd',historicalFullDays),
+  bestHabit:()=>get('bh',()=>Math.max(0,...state.habits.filter(h=>!h.isTask).map(h=>habitStreak(h.id).longest))),
+  pos,
+  week:()=>get('wk',()=>{const b=periodBounds('week');return balanceScore(csIn(b.start,b.end))}),
+ };
+}
+function achProgress(a,ctx){
+ const t=Number(a.target||0),P=(v,tt,fmt)=>({v,t:tt,pct:tt>0?Math.min(100,v/tt*100):null,txt:fmt});
+ const n=x=>Math.round(x).toLocaleString('en-GB');
+ switch(a.type){
+  case 'XP':{const v=ctx.xp();return P(v,t,`${n(v)} of ${n(t)} XP`)}
+  case 'LEVEL':{const v=ctx.xp(),need=100*Math.pow(Math.max(1,t)-1,2);return P(v,need,`Level ${level(v)} now · ${n(v)} of ${n(need)} XP`)}
+  case 'COUNT_COMPLETIONS':{const v=ctx.comps();return P(v,t,`${n(v)} of ${n(t)} done`)}
+  case 'OVERALL_STREAK':{const v=ctx.streak();return P(v,t,`${v} of ${t} days`)}
+  case 'BEST_HABIT_STREAK':{const v=ctx.bestHabit();return P(v,t,`Best so far: ${v} of ${t} days`)}
+  case 'FULL_DAY':{const v=ctx.fullDays();return P(v,t,`${v} of ${t} full days`)}
+  case 'CATEGORY_TIME':{const v=actualMinutes(state.completions.filter(c=>c.categoryId===a.categoryId));return P(v,t,`${fmtHours(v)} of ${fmtHours(t)}`)}
+  case 'CATEGORY_XP':{const v=ctx.pos().filter(c=>c.categoryId===a.categoryId).reduce((s,c)=>s+Number(c.finalXp||0),0);return P(v,t,`${n(v)} of ${n(t)} XP`)}
+  case 'EVERY_CATEGORY':{const ac=activeCategories(),v=ac.filter(c=>state.completions.some(x=>x.categoryId===c.id)).length;return P(v,ac.length,`${v} of ${ac.length} categories`)}
+  case 'BALANCE_PERIOD':{const v=ctx.week();return v===null?{v:0,t,pct:0,txt:`Needs ${t}+ this week`}:P(v,t,`${v} this week · needs ${t}`)}
+  case 'COUNT_TASK_COMPLETIONS':{const v=ctx.pos().filter(c=>habit(c.habitId)?.isTask).length;return P(v,t,`${n(v)} of ${n(t)} tasks`)}
+  case 'WEEKEND_COMPLETIONS':{const v=ctx.pos().filter(c=>[0,6].includes(parseDate(c.date).getDay())).length;return P(v,t,`${n(v)} of ${n(t)} at weekends`)}
+  case 'DISTINCT_HABITS_COMPLETED':{const v=new Set(ctx.pos().map(c=>c.habitId)).size;return P(v,t,`${v} of ${t} different`)}
+  default:return {v:0,t,pct:null,txt:''};
+ }
+}
+function achIconId(a){if((a.type==='CATEGORY_TIME'||a.type==='CATEGORY_XP')&&cat(a.categoryId))return resolveCategoryIconId(cat(a.categoryId));return achFamily(a)[2]}
+function achBadge(a,tier,earned,pct,cls=''){
+ const icon=`<svg class="hi"><use href="#hi-${achIconId(a)}"></use></svg>`;
+ if(earned)return `<span class="bdg t-${tier}${cls?' '+cls:''}" aria-hidden="true"><span class="bdg-in">${icon}</span></span>`;
+ const r=26,c=2*Math.PI*r,p=Math.max(0,Math.min(100,pct||0));
+ return `<span class="bdg lk${cls?' '+cls:''}" aria-hidden="true"><svg class="bdg-ring" viewBox="0 0 64 64"><circle cx="32" cy="32" r="${r}" fill="none" stroke="#E9E1D0" stroke-width="5"/>${p>0?`<circle cx="32" cy="32" r="${r}" fill="none" stroke="#3E8E5F" stroke-width="5" stroke-linecap="round" stroke-dasharray="${(c*p/100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 32 32)"/>`:''}</svg><span class="bdg-in">${icon}</span></span>`;
+}
+function achModel(){
+ const ctx=achProgressCtx(),earned=new Map(state.userAchievements.map(x=>[x.achievementId,x])),tiers=achTiers(state.achievements);
+ return state.achievements.map(a=>{const e=earned.get(a.id);return {a,earned:!!e,at:e?e.earnedAt:null,tier:tiers.get(a.id)||'g',fam:achFamily(a)[0],p:e?null:achProgress(a,ctx)}});
+}
+function agoText(ts){const d=Math.round((Date.now()-ts)/86400000);return d<=0?'today':d===1?'yesterday':d<14?`${d} days ago`:`on ${shortDate(dateKey(new Date(ts)))}`}
+function achievementsView(){
+ if(!dashUi.achInit){dashUi.achInit=true;for(const k of ACH_FOLDED_BY_DEFAULT)if(!dashUi.collapsed.includes(k))dashUi.collapsed.push(k);saveDashUi()}
+ const all=achModel(),got=all.filter(x=>x.earned),latest=got.slice().sort((x,y)=>(y.at||0)-(x.at||0))[0];
+ const next=all.filter(x=>!x.earned&&x.p&&x.p.pct!==null&&x.a.active!==false).sort((x,y)=>y.p.pct-x.p.pct).slice(0,3);
+ const pct=all.length?got.length/all.length*100:0,R=26,C=2*Math.PI*R;
+ const ring=`<svg class="as-ring" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="${R}" fill="none" stroke="#EFE6D3" stroke-width="7"/>${pct>0?`<circle cx="32" cy="32" r="${R}" fill="none" stroke="#3E8E5F" stroke-width="7" stroke-linecap="round" stroke-dasharray="${(C*pct/100).toFixed(1)} ${C.toFixed(1)}" transform="rotate(-90 32 32)"/>`:''}<text x="32" y="35" text-anchor="middle" class="rbig">${got.length}</text><text x="32" y="45" text-anchor="middle" class="rsm">OF ${all.length}</text></svg>`;
+ const lat=latest?`<button type="button" class="asl" data-ach-open="${esc(latest.a.id)}">${achBadge(latest.a,latest.tier,true,0,'sm')}<span><b>${esc(latest.a.name)}</b><small>Earned ${agoText(latest.at)}</small></span></button>`:'<p class="muted small" style="margin:0">Nothing yet. Your first one is close!</p>';
+ const nextHtml=next.map(x=>`<button type="button" class="nu-r" data-ach-open="${esc(x.a.id)}">${achBadge(x.a,x.tier,false,x.p.pct,'sm')}<span class="lr-main"><b>${esc(x.a.name)}</b><span class="nu-bar"><i style="width:${x.p.pct.toFixed(1)}%"></i></span><small>${esc(x.p.txt)}</small></span><span class="nu-pct">${Math.floor(x.p.pct)}%</span></button>`).join('');
+ const summary=`<div class="panel ach-sum"><div class="as-top">${ring}<div class="as-latest"><span class="tri-lab">Latest</span>${lat}</div></div>${next.length?`<div class="sub-h">Next up</div>${nextHtml}`:''}</div>`;
+ const fams=ACH_FAMILIES.map(([key,label])=>{
+  const items=all.filter(x=>x.fam===key);if(!items.length)return '';
+  const order=ACH_FAMILIES.find(f=>f[0]===key)[3],e=items.filter(x=>x.earned).length;
+  items.sort((x,y)=>(order.indexOf(x.a.type)-order.indexOf(y.a.type))||(Number(x.a.target||0)-Number(y.a.target||0)));
+  return dashSection('ach:'+key,label,{summary:`${e} of ${items.length}`,actions:`<span class="lh-count">${e} of ${items.length}</span><span class="grow"></span>`,cls:'ach-fam'},()=>`<div class="bgrid">${items.map(x=>`<button type="button" class="bc${x.earned?' got':''}" data-ach-open="${esc(x.a.id)}" aria-label="${esc(x.a.name)}: ${x.earned?'earned':x.p&&x.p.pct!==null?Math.floor(x.p.pct)+'% of the way':'not earned yet'}">${achBadge(x.a,x.tier,x.earned,x.p?x.p.pct:0)}<small>${esc(x.a.name)}</small>${!x.earned&&x.p&&x.p.pct?`<em>${Math.floor(x.p.pct)}%</em>`:''}</button>`).join('')}</div>`);
+ }).join('');
+ return `<section class="page ach-page"><div class="dhead"><div class="dhead-t"><h2>Achievements</h2></div><button class="pill-btn" data-new-ach>${iconSvg('plus')}New</button></div>${summary}${fams}</section>`;
+}
+function achSheet(id){
+ const all=achModel(),x=all.find(y=>y.a.id===id);if(!x)return;
+ const fam=achFamily(x.a),a=x.a;
+ let prog='';
+ if(x.earned)prog=`<div class="ad-earned">${iconSvg('tick')} Earned ${agoText(x.at)}</div>`;
+ else if(x.p&&x.p.pct!==null){
+  let pace='';
+  if(a.type==='XP'||a.type==='LEVEL'){const per=periodXp(addDays(todayKey(),-27),todayKey())/28,left=x.p.t-x.p.v;if(per>0&&left>0){const d=Math.ceil(left/per);pace=`About ${d<14?plural(d,'day'):d<70?plural(Math.round(d/7),'week'):plural(Math.round(d/30),'month')} away at your 28-day pace (${Math.round(per)} XP a day)`}}
+  prog=`<div class="ad-prog"><span class="nu-bar big"><i style="width:${x.p.pct.toFixed(1)}%"></i></span><div class="ad-pt"><b>${esc(x.p.txt)}</b><span>${Math.floor(x.p.pct)}%</span></div>${pace?`<small class="muted">${pace}</small>`:''}</div>`;
+ }else prog='<div class="ad-earned dim">Not earned yet</div>';
+ const sibs=all.filter(y=>y.a.type===a.type&&y.a.id!==a.id).sort((p,q)=>Number(p.a.target||0)-Number(q.a.target||0));
+ const near=sibs.filter(y=>Number(y.a.target||0)<Number(a.target||0)).slice(-1).concat(sibs.filter(y=>Number(y.a.target||0)>=Number(a.target||0)).slice(0,2));
+ const also=near.length?`<div class="ad-next"><span class="tri-lab">Also in ${esc(fam[1])}</span>${near.map(y=>`<button type="button" class="ad-row" data-ach-open="${esc(y.a.id)}">${achBadge(y.a,y.tier,y.earned,y.p?y.p.pct:0,'xs')}<span>${esc(y.a.name)}<small>${y.earned?'Earned '+agoText(y.at):y.p&&y.p.pct!==null?Math.floor(y.p.pct)+'%':''}</small></span></button>`).join('')}</div>`:'';
+ const custom=!defaultAchievements().some(d=>d.id===a.id);
+ sheet(a.name,`<div class="sh2 ad-head"><span class="grow"></span><button type="button" class="xbtn" data-close aria-label="Close">${iconSvg('x')}</button></div><div class="ach-d">${achBadge(a,x.tier,x.earned,x.p?x.p.pct:0,'xl')}<span class="tier-l">${TIER_NAMES[x.tier]} · ${esc(fam[1])}</span><b class="ad-n">${esc(a.name)}</b><p>${esc(a.description||'')}</p>${prog}${also}${custom?`<div class="ssh-foot"><button type="button" class="link-dim2 red" data-del-ach="${esc(a.id)}">Delete this achievement</button></div>`:''}</div>`);
+}
+
+/* ---------------- "Achievement unlocked" (v2.24, P1) ---------------- */
+// Newly earned achievements queue here and are celebrated one at a time. Only achievements earned
+// live on this device pop up: the first check after the app opens, after sync brings in data, or
+// after an import is silent (achStateRef notices that `state` was replaced).
+const achQueue=[];let achStateRef=null,achPopTimer=null;
+// (Automated test browsers skip the pop-up unless a test asks for it, so older tests that build up
+// history in one go aren't covered by a celebration.)
+function queueAchievementPopups(){if(!achQueue.length||$('achPop'))return;if(navigator.webdriver&&!window.__achPopTest){achQueue.length=0;return}clearTimeout(achPopTimer);achPopTimer=setTimeout(showAchPopup,650)}
+function playFanfare(){
+ if(dashUi.sound===false)return;
+ try{
+  audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();
+  const ctx=audioCtx;if(ctx.state==='suspended')ctx.resume();
+  const t=ctx.currentTime+0.04;
+  const tone=(f,at,dur,vol,type)=>{const o=ctx.createOscillator(),g=ctx.createGain();o.type=type;o.frequency.setValueAtTime(f,t+at);g.gain.setValueAtTime(0.0001,t+at);g.gain.linearRampToValueAtTime(vol,t+at+0.012);g.gain.exponentialRampToValueAtTime(0.0008,t+at+dur);o.connect(g);g.connect(ctx.destination);o.start(t+at);o.stop(t+at+dur+0.05)};
+  [[523.25,0],[659.25,0.11],[783.99,0.22],[1046.5,0.34]].forEach(([f,d],i)=>{const last=i===3;tone(f,d,last?1.1:0.22,last?0.2:0.16,'triangle');tone(f*2,d,last?0.8:0.16,0.035,'sine')});
+  tone(523.25,0.34,1.2,0.07,'sine');tone(659.25,0.34,1.2,0.05,'sine');
+  [2093,2637,3136,2637,3520].forEach((f,i)=>tone(f,0.6+i*0.055,0.25,0.03,'sine'));
+ }catch{}
+ try{if(navigator.vibrate)navigator.vibrate([30,40,30,40,90])}catch{}
+}
+function achPopHtml(){
+ const id=achQueue[0],x=achModel().find(y=>y.a.id===id);if(!x)return '';
+ const n=achQueue.length,earnedN=state.userAchievements.length,fam=achFamily(x.a);
+ const conf=Array.from({length:30},()=>`<i style="--x:${Math.round(Math.random()*300-150)}px;--y:${Math.round(-60-Math.random()*150)}px;--r:${Math.round(Math.random()*600-300)}deg;--d:${Math.round(Math.random()*180)}ms;background:${['#E2B257','#3E8E5F','#F2D7A0','#2563eb','#db2777','#E2B257'][Math.floor(Math.random()*6)]}"></i>`).join('');
+ return `<div class="ap-scrim" data-ach-pop="close"></div><div class="ap-card" role="dialog" aria-modal="true" aria-labelledby="apTitle">${n>1?`<div class="ap-q" aria-hidden="true">${achQueue.map((_,i)=>`<i class="${i===0?'on':''}"></i>`).join('')}</div>`:''}<div class="ap-badge"><div class="ap-rays"></div><div class="ap-conf">${conf}</div>${achBadge(x.a,x.tier,true,0,'pop')}<span class="ap-shine"></span></div><span class="ap-eye">Achievement unlocked</span><b class="ap-n" id="apTitle">${esc(x.a.name)}</b><p>${esc(x.a.description||'')}</p><span class="tier-l">${TIER_NAMES[x.tier]} · ${esc(fam[1])} · ${earnedN} of ${state.achievements.length}</span><div class="ap-btns">${n>1?`<button type="button" class="btn primary" data-ach-pop="next">Next</button><span class="ap-count">1 of ${n}</span>`:`<button type="button" class="btn primary" data-ach-pop="close">Nice!</button><button type="button" class="link-dim2" data-ach-pop="all">See all achievements</button>`}</div></div>`;
+}
+function showAchPopup(){
+ while(achQueue.length&&!state.achievements.some(a=>a.id===achQueue[0]))achQueue.shift();
+ if(!achQueue.length||onboarding)return;
+ let el=$('achPop');
+ if(!el){el=document.createElement('div');el.id='achPop';el.className='ach-pop';document.body.appendChild(el);
+  el.addEventListener('click',e=>{const b=e.target.closest('[data-ach-pop]');if(!b)return;const act=b.dataset.achPop;achQueue.shift();
+   if(act==='next'&&achQueue.length){showAchPopup();return}
+   closeAchPopup();if(act==='all'){achQueue.length=0;closeModal();state.route='achievements';render();scrollTo(0,0)}else if(achQueue.length)queueAchievementPopups()});}
+ el.innerHTML=achPopHtml();el.classList.remove('anim');void el.offsetWidth;el.classList.add('anim');
+ el.querySelector('.ap-btns .btn')?.focus({preventScroll:true});
+ playFanfare();
+}
+function closeAchPopup(){const el=$('achPop');if(el)el.remove()}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('achPop')){achQueue.shift();closeAchPopup();if(achQueue.length)queueAchievementPopups()}});
+
+/* ---------------- Settings (v2.24, G1): grouped list, a page per topic, saves as you go ---------------- */
+let settingsPage='';
+const SET_STEPS={maxMultiplier:[1,5,0.25],weightWindow:[1,90,1],minEvidence:[0,50,1],neglectThreshold:[1,50,1],linearSensitivity:[0,10,0.25],catchupWindowDays:[1,30,1],catchupMaxPerHabit:[1,10,1]};
+const SET_INFO={
+ dynamic:['Balance boost','When a category falls behind the share of your effort you want it to have, its habits earn extra XP; categories you\'re ahead on earn a little less. It nudges you to keep things balanced. Turn it off and every habit always earns its normal XP.'],
+ model:['How the boost is worked out','Ratio compares how much you\'re doing in a category with its target, as a ratio. Linear goes by how many points a category is off its target, the same way the Balance score does, so bigger categories that fall behind get a bigger nudge. Try either; switching doesn\'t change XP you\'ve already earned.'],
+ strength:['Strength','How strongly the Ratio method reacts to a category being behind or ahead. Gentle barely nudges; Strong reacts quickly.'],
+ sensitivity:['Sensitivity','How strongly the Linear method reacts to each point a category is off its target. Higher means a bigger boost (or cut) for the same gap.'],
+ max:['Biggest boost','The most a habit\'s XP can be multiplied by when its category is very behind. 2× means a 10 XP habit can earn up to 20 XP.'],
+ window:['Days looked at','How many recent days are compared with your targets when working out the boost.'],
+ evidence:['Completions needed before a cut','A category\'s XP is only ever reduced once you\'ve completed this many of its habits in the days looked at, so one early tick can\'t make it look over-done.'],
+ neglect:['Misses for the full boost','How many missed habits in a category it takes to reach the full boost. Fewer misses give part of the boost, so it builds up gradually.'],
+ penalty:['Missed habits','When a habit with a penalty isn\'t done, it costs some XP. This chooses how far that can pull your totals down. Either way, XP you\'ve already earned on other days is shown honestly.'],
+};
+function setRow(icon,col,bg,title,sub,right,attrs=''){return `<${attrs?'button type="button"':'div'} class="set-row"${attrs?' '+attrs:''}><span class="sr-ic" style="--c:${col};--bg:${bg}">${iconSvg(icon)}</span><span class="sr-t"><b>${title}</b>${sub?`<small>${sub}</small>`:''}</span>${right===undefined?iconSvg('right','chev-r'):right}</${attrs?'button':'div'}>`}
+function setSwitch(attr,on,label){return `<input type="checkbox" class="sw-in" ${attr} ${on?'checked':''} aria-label="${esc(label)}">`}
+function setStepper(key,val,unit,disabled){const [lo,hi]=SET_STEPS[key];const v=Number(val);return `<span class="stp2${disabled?' dis':''}"><button type="button" data-set-step="${key}:-1" aria-label="Less" ${disabled||v<=lo?'disabled':''}>${iconSvg('minus')}</button><b>${Number.isInteger(v)?v:v.toFixed(2).replace(/0$/,'')}<small>${unit}</small></b><button type="button" data-set-step="${key}:1" aria-label="More" ${disabled||v>=hi?'disabled':''}>${iconSvg('plus')}</button></span>`}
+function setSeg(attr,opts,cur,disabled){return `<span class="seg2${disabled?' dis':''}" role="group">${opts.map(([v,l])=>`<button type="button" ${attr}="${v}" class="${v===cur?'on':''}" aria-pressed="${v===cur}" ${disabled?'disabled':''}>${l}</button>`).join('')}</span>`}
+function infoBtn(k){return `<button type="button" class="i-b" data-set-info="${k}" aria-label="What is ${esc(SET_INFO[k][0])}?">${iconSvg('info')}</button>`}
+function subHead(title){return `<div class="subh"><button type="button" class="icon-btn icon-only" data-set-page="" aria-label="Back to Settings">${iconSvg('left')}</button><h2>${title}</h2></div>`}
+function nextHolidayText(){const t=todayKey(),now=state.holidays.find(h=>h.active!==false&&t>=h.start&&(!h.end||t<=h.end));if(now)return `On holiday now${now.end?' until '+shortDate(now.end):''}`;const n=state.holidays.filter(h=>h.active!==false&&h.start>t).sort((a,b)=>a.start.localeCompare(b.start))[0];return n?`Next: ${esc(n.label)}, ${shortDate(n.start)}${n.end&&n.end!==n.start?' – '+shortDate(n.end):''}`:'None planned'}
+function scoringSummary(){
+ const s=state.settings,on=s.dynamicWeightingEnabled!==false;
+ const a=on?`When a category falls behind its target, its habits earn up to <b>${Number(s.maxMultiplier)}× their normal XP</b>, and categories you're ahead on earn a little less. This looks at the last ${plural(Number(s.weightWindow),'day')}.`:'<b>Every habit earns its normal XP.</b> Nothing is boosted or reduced to keep your categories balanced.';
+ const b=s.penaltyFloorMode==='daily'?'Missing a habit with a penalty costs XP, but <b>a day never goes below 0 XP</b>, so one bad day can\'t take XP away from any other day.':'Missing a habit with a penalty costs XP. <b>A bad day can end below 0 XP</b>, and that carries into your weekly and monthly totals until you earn it back. <b>Your all-time total never goes below 0.</b>';
+ return `<div class="plain"><b>Summary of your current settings</b><p>${a}</p><p>${b}</p></div>`;
+}
+function settingsHome(){
+ const s=state.settings;
+ let sync;
+ if(IN_APPS_SCRIPT)sync=setRow('cloud','#2F7A4E','#E2F1E7','Sync',esc(syncStatus.text||'Google Drive backup'),undefined,'data-set-page="sync"');
+ else if(syncOn()){const when=fmtSyncedAt();sync=setRow('cloud','#2F7A4E','#E2F1E7','Sync',`<span class="syn">●</span> ${esc(syncStatus.text||'Connected')}${when?' · checked '+when:''}`,undefined,'data-set-page="sync"')}
+ else sync=setRow('cloud','#64748b','#EEF1F5','Sync','Off · your data is only on this device','<button type="button" class="pill-btn" data-sync-connect>Connect</button>');
+ const install=installAvailable()?`<div class="install-panel">${setRow('download','#2563eb','#E6EEFB','Install the app','Its own icon, full screen and works offline','<button type="button" class="pill-btn" data-install-app>Install</button>')}</div>`:'';
+ const name=`<label class="set-row">${`<span class="sr-ic" style="--c:#0F3D2E;--bg:#E8F0EB">${iconSvg('users')}</span>`}<span class="sr-t"><b>Your name</b><small>Used in the greeting</small></span><input id="set-user-name" class="set-in" maxlength="40" autocomplete="given-name" value="${esc(s.userName||'')}" placeholder="Add"></label>`;
+ return `<div class="dhead"><div class="dhead-t"><h2>Settings</h2></div></div>
+<div class="sgrp">You</div><div class="panel sp">${name}${sync}${install}</div>
+<div class="sgrp">This device</div><div class="panel sp"><label class="set-row"><span class="sr-ic" style="--c:#7c3aed;--bg:#F0ECF8">${iconSvg('music')}</span><span class="sr-t"><b>Sound &amp; vibration</b><small>The completion blink and the achievement fanfare. Set on each device.</small></span>${setSwitch('data-sound-toggle',dashUi.sound!==false,'Sound and vibration')}</label></div>
+<div class="sgrp">Planning</div><div class="panel sp">${setRow('sun','#2F7A4E','#E2F1E7','Holidays',nextHolidayText(),undefined,'data-set-page="holidays"')}${setRow('repeat','#C46A1C','#FDF1DC','Catch up',`Last ${plural(Math.max(1,Math.round(Number(s.catchupWindowDays)||7)),'day')} · up to ${Math.max(1,Math.round(Number(s.catchupMaxPerHabit)||2))} per habit`,undefined,'data-set-page="catchup"')}<label class="set-row"><span class="sr-ic" style="--c:#db2777;--bg:#FBE7F0">${iconSvg('target')}</span><span class="sr-t"><b>Equal category targets</b><small>Every active category gets the same share of your effort</small></span>${setSwitch('id="auto-equal"',!!s.autoEqual,'Equal category targets')}</label></div>
+<div class="sgrp">Dashboard</div><div class="panel sp">${setRow('grid','#2563eb','#E6EEFB','Customise Dashboard','Which stats, sections and streaks it shows',undefined,'data-set-page="dashboard"')}<div class="set-row col"><span class="sr-ic" style="--c:#2563eb;--bg:#E6EEFB">${iconSvg('cal')}</span><span class="sr-t"><b>"This year" means</b><small>Used by the year figures everywhere</small></span>${setSeg('data-year-mode',[['calendar','1 Jan – 31 Dec'],['trailing','Last 12 months']],s.yearMode==='trailing'?'trailing':'calendar')}</div></div>
+<div class="sgrp">Advanced</div><div class="panel sp">${setRow('sliders','#64748b','#EEF1F5','Scoring &amp; weighting',s.dynamicWeightingEnabled!==false?`Balance boost on · up to ${Number(s.maxMultiplier)}× · ${s.penaltyFloorMode==='daily'?'each day stops at 0':'all-time total stops at 0'}`:`Balance boost off · ${s.penaltyFloorMode==='daily'?'each day stops at 0':'all-time total stops at 0'}`,undefined,'data-set-page="scoring"')}</div>
+<div class="sgrp">Data</div><div class="panel sp">${setRow('down','#64748b','#EEF1F5','Export a backup','Save everything as a file','', 'data-export')}${setRow('up','#64748b','#EEF1F5','Import a backup','Replace this device\'s data from a file','','data-import')}${setRow('trash','#B42318','#FDECEA','<span class="red">Reset this device</span>',syncOn()?'Back to the example habits; also replaces your synced backup':'Back to the example habits','','data-reset')}</div>
+<p class="muted small set-foot">Changes save as you make them.</p>`;
+}
+function settingsScoring(){
+ const s=state.settings,on=s.dynamicWeightingEnabled!==false,lin=s.weightingModel==='linear',off=!on;
+ const mode=s.penaltyFloorMode==='daily'?'daily':'cumulative';
+ const radio=(v,t,d)=>`<button type="button" class="rcard${mode===v?' on':''}" data-penalty-mode="${v}" aria-pressed="${mode===v}"><span class="rd"></span><span><b>${t}</b><small>${d}</small></span></button>`;
+ return `${subHead('Scoring &amp; weighting')}${scoringSummary()}
+<div class="sgrp">Balance boost ${infoBtn('dynamic')}</div><div class="panel sp${off?' dim-all':''}">
+<label class="opt2"><span><b>Balance boost</b><small>Extra XP for categories that are falling behind</small></span>${setSwitch('id="set-dynamic-enabled" data-set-toggle="dynamicWeightingEnabled"',on,'Balance boost')}</label>
+<div class="opt2 col"><span class="ol">How it's worked out ${infoBtn('model')}</span>${setSeg('data-set-model',[['ratio','Ratio'],['linear','Linear']],lin?'linear':'ratio',off)}</div>
+${lin?`<div class="opt2"><span class="ol">Sensitivity ${infoBtn('sensitivity')}</span>${setStepper('linearSensitivity',s.linearSensitivity,'',off)}</div>`:`<div class="opt2 col"><span class="ol">Strength ${infoBtn('strength')}</span>${setSeg('data-set-strength',[['Gentle','Gentle'],['Moderate','Moderate'],['Strong','Strong']],s.strength||'Moderate',off)}</div>`}
+<div class="opt2"><span class="ol">Biggest boost ${infoBtn('max')}</span>${setStepper('maxMultiplier',s.maxMultiplier,'×',off)}</div>
+<div class="opt2"><span class="ol">Days looked at ${infoBtn('window')}</span>${setStepper('weightWindow',s.weightWindow,' days',off)}</div>
+<div class="opt2"><span class="ol">Completions needed before a cut ${infoBtn('evidence')}</span>${setStepper('minEvidence',s.minEvidence,'',off)}</div>
+<div class="opt2"><span class="ol">Misses for the full boost ${infoBtn('neglect')}</span>${s.neglectThresholdLinked?'':setStepper('neglectThreshold',s.neglectThreshold,'',off)}</div>
+<label class="opt2 sub"><span><small>Use the same number as "Completions needed before a cut"</small></span>${setSwitch('id="set-neglect-linked" data-set-toggle="neglectThresholdLinked"',!!s.neglectThresholdLinked,'Use the same number')}</label></div>
+<div class="sgrp">Missed habits ${infoBtn('penalty')}</div><div class="panel sp">${radio('cumulative','Only the all-time total stops at 0','A bad day can end below 0 XP, and that shortfall counts in your weekly and monthly totals until you earn it back. Your all-time total never goes below 0.')}${radio('daily','Each day stops at 0','Missing things can wipe out a day\'s XP, but a day never goes below 0, so one bad day can\'t take XP away from any other day or total.')}</div>
+<p class="muted small set-foot">Changes save as you make them, and never change XP you've already earned.</p>`;
+}
+function settingsCatchup(){
+ const s=state.settings;
+ return `${subHead('Catch up')}<div class="plain"><b>What this does</b><p>The Day tab's <b>Catch up</b> box lists habits you missed recently, so you can still tick them off. These choose how far back it looks and how many missed days it shows for each habit (the most recent ones). Holiday days never appear.</p></div>
+<div class="panel sp"><div class="opt2"><span><b>Look back</b><small>How many days the box checks</small></span>${setStepper('catchupWindowDays',Math.max(1,Math.round(Number(s.catchupWindowDays)||7)),' days')}</div><div class="opt2"><span><b>Per habit</b><small>Most missed days shown for one habit</small></span>${setStepper('catchupMaxPerHabit',Math.max(1,Math.round(Number(s.catchupMaxPerHabit)||2)),'')}</div></div>`;
+}
+function settingsDashboard(){
+ const dm=dashMetrics(),picks=state.settings.dashboardStreakPicks||[];
+ const rows=METRIC_FAMILIES.map(([fam,famLabel])=>`<div class="dc-r"><b>${esc(famLabel)}</b><div class="pchips sm">${METRIC_PERIODS.map(([p,pl])=>{const on=dashMetricOn(fam,p);return `<button type="button" class="pchip${on?' on':''}" data-dash-metric="${fam}:${p}" aria-pressed="${on}">${esc(pl)}</button>`}).join('')}</div></div>`).join('');
+ const secs=`<label class="opt2"><span><b>Main streak on the level card</b></span>${setSwitch('data-dash-metric="streak:main"',dm.streak!==false,'Main streak on the level card')}</label>`+DASH_SECTIONS.map(([key,label])=>`<label class="opt2"><span><b>${esc(label)}</b></span>${setSwitch(`data-dash-section="${key}"`,dashVisible(key),label)}</label>`).join('');
+ const opts=[...activeHabits().filter(h=>h.streakEnabled).map(h=>({type:'habit',id:h.id,name:h.name})),...state.streaks.map(s=>({type:'custom',id:s.id,name:s.name}))];
+ const pk=(o)=>picks.some(p=>p.type===o.type&&p.id===o.id);
+ const chips=`<button type="button" class="pchip${picks.length?'':' on'}" data-dash-pick="" aria-pressed="${!picks.length}">Automatic</button>`+opts.map(o=>`<button type="button" class="pchip${pk(o)?' on':''}" data-dash-pick="${o.type}:${esc(o.id)}" aria-pressed="${pk(o)}">${esc(o.name)}</button>`).join('');
+ return `${subHead('Customise Dashboard')}<div class="sgrp">Your stats card</div><div class="panel sp"><p class="muted small dc-note">Tap the periods each number can show. A period appears as a chip on the card if any of its numbers is on.</p>${rows}</div><div class="sgrp">Sections</div><div class="panel sp">${secs}</div><div class="sgrp">Streaks shown</div><div class="panel sp"><div class="pchips sm">${chips}</div><p class="muted small dc-note">Automatic shows every habit that has a streak. Pick any to show just those.</p></div>`;
+}
+function settingsHolidays(){
+ const t=todayKey(),list=state.holidays.slice().sort((a,b)=>b.start.localeCompare(a.start));
+ const row=h=>{const d=parseDate(h.start),days=h.end?daysBetween(h.start,h.end)+1:0,now=h.active!==false&&t>=h.start&&(!h.end||t<=h.end);
+  return `<div class="hol-r${h.end&&h.end<t?' past':''}"><span class="hd"><b>${d.getDate()}</b><small>${MONTHS[d.getMonth()].slice(0,3).toUpperCase()}</small></span><button type="button" class="hol-t" data-edit-holiday="${esc(h.id)}"><b>${esc(h.label)}${now?' <span class="cd-pill">Now</span>':''}</b><small>${shortDay(h.start)} ${MONTHS[d.getMonth()].slice(0,3)}${h.end?` – ${shortDay(h.end)} ${MONTHS[parseDate(h.end).getMonth()].slice(0,3)} · ${plural(days,'day')}`:' · until you turn it off'}</small></button><button type="button" class="lr-more" data-hol-menu="${esc(h.id)}" aria-label="Options for ${esc(h.label)}" aria-haspopup="menu">${iconSvg('more')}</button></div>`};
+ const up=list.filter(h=>!h.end||h.end>=t).reverse(),past=list.filter(h=>h.end&&h.end<t);
+ return `${subHead('Holidays')}<div class="plain g"><b>${iconSvg('sun')} While you're on holiday</b><p>Nothing counts against you: no penalties, missed habits never break a streak or lower your percentages, and nothing shows up to catch up on. Anything you <b>do</b> tick off still counts as normal: XP, streaks, percentages and achievements.</p></div>${up.length?`<div class="sgrp">Now &amp; coming up</div><div class="panel sp">${up.map(row).join('')}</div>`:''}${past.length?`<div class="sgrp">Past</div><div class="panel sp">${past.map(row).join('')}</div>`:''}<button type="button" class="add-wide" data-new-holiday>${iconSvg('plus')}Add a holiday</button>`;
+}
+function settingsView(){
+ const p=settingsPage;
+ const body=p==='scoring'?settingsScoring():p==='catchup'?settingsCatchup():p==='dashboard'?settingsDashboard():p==='holidays'?settingsHolidays():p==='sync'?`${subHead('Sync')}${syncPanel()}`:settingsHome();
+ return `<section class="page settings-page">${body}</section>`;
+}
+// Clicks for the Settings pages (and the new streak / achievement sheets). Returns true when handled.
+function v223Click(b,d){
+ if(d.setPage!==undefined){settingsPage=d.setPage;render();scrollTo(0,0);return true}
+ if(d.setInfo){const [t,x]=SET_INFO[d.setInfo]||[];if(t)sheet(t,`${sheetHead(t)}<p class="info-p">${esc(x)}</p>`);return true}
+ if(d.setStep){const [k,dir]=d.setStep.split(':'),[lo,hi,st]=SET_STEPS[k]||[];if(st===undefined)return true;const v=Math.round((Number(state.settings[k])+Number(dir)*st)*100)/100;state.settings[k]=Math.min(hi,Math.max(lo,v));save();render();return true}
+ if(d.setModel){state.settings.weightingModel=d.setModel==='linear'?'linear':'ratio';save();render();return true}
+ if(d.setStrength){state.settings.strength=d.setStrength;save();render();return true}
+ if(d.penaltyMode){state.settings.penaltyFloorMode=d.penaltyMode==='daily'?'daily':'cumulative';save();render();return true}
+ if(d.yearMode){state.settings.yearMode=d.yearMode==='trailing'?'trailing':'calendar';save();render();return true}
+ if(d.dashMetric&&b.tagName==='BUTTON'){const [fam,p]=d.dashMetric.split(':');const dm=state.settings.dashboardMetrics=state.settings.dashboardMetrics||defaultDashboardMetrics();const cur=dashMetrics()[fam]||[];dm[fam]=cur.includes(p)?cur.filter(x=>x!==p):METRIC_PERIODS.map(([q])=>q).filter(q=>q===p||cur.includes(q));save();render();return true}
+ if(d.dashPick!==undefined){let picks=state.settings.dashboardStreakPicks||[];if(!d.dashPick)picks=[];else{const [type,id]=d.dashPick.split(':');picks=picks.some(x=>x.type===type&&x.id===id)?picks.filter(x=>!(x.type===type&&x.id===id)):[...picks,{type,id}]}state.settings.dashboardStreakPicks=picks;save();render();return true}
+ if(d.holMenu){const h=state.holidays.find(x=>x.id===d.holMenu);if(h)openPopover(b,h.label,[{icon:'edit',label:'Edit',attr:`data-edit-holiday="${esc(h.id)}"`},{icon:'trash',label:'Delete',cls:'danger',attr:`data-del-holiday="${esc(h.id)}"`}]);return true}
+ if(d.streakOpen){streakSheet(d.streakOpen);return true}
+ if(d.achOpen){achSheet(d.achOpen);return true}
+ return false;
+}
+function v223Change(t){
+ if(t.matches('[data-set-toggle]')){state.settings[t.dataset.setToggle]=t.checked;save();render();return true}
+ if(t.matches('input[data-dash-section]')){state.settings.dashboardSections=state.settings.dashboardSections||{};DASH_SECTIONS.forEach(([key])=>{state.settings.dashboardSections[key]=dashVisible(key)});state.settings.dashboardSections[t.dataset.dashSection]=t.checked;save();render();return true}
+ if(t.matches('input[data-dash-metric="streak:main"]')){state.settings.dashboardMetrics=state.settings.dashboardMetrics||defaultDashboardMetrics();state.settings.dashboardMetrics.streak=t.checked;save();render();return true}
+ return false;
+}
+
 const views={
  todo(){return todoScreen()},
  dashboard(){
@@ -2061,18 +2406,10 @@ const views={
  habits(){return habitsTabView()},
  calendar(){return calendarView()},
  analytics(){return analyticsView()},
- achievements(){
-  const earned=new Set(state.userAchievements.map(x=>x.achievementId));
-  // Default (bundled) achievements were never user-deletable - only ones a user created
-  // themselves via "+ New achievement" get a Delete button. Computed from defaultAchievements()
-  // itself rather than a separately-maintained id list, so every default (including any added in
-  // a future update) is automatically protected without this view needing to be touched again.
-  const defaultIds=new Set(defaultAchievements().map(a=>a.id));
-  const earnedCount=state.achievements.filter(a=>earned.has(a.id)).length;
-  return `<section class="page"><div class="page-head"><div><div class="eyebrow">MILESTONES</div><h2>Achievements</h2><p class="muted">${earnedCount} of ${state.achievements.length} earned. Default milestones are included, and you can create your own achievement rules.</p></div><button class="btn primary" data-new-ach>+ New achievement</button></div><div class="achievement-grid">${state.achievements.map(a=>`<div class="achievement ${earned.has(a.id)?'earned':''}"><div class="achievement-icon">${earned.has(a.id)?'✓':'○'}</div><div><b>${esc(a.name)}</b><p>${esc(a.description)}</p><small>${earned.has(a.id)?'Earned '+new Date(state.userAchievements.find(x=>x.achievementId===a.id).earnedAt).toLocaleDateString('en-GB'):'Not earned yet'}</small></div>${!defaultIds.has(a.id)?`<button class="btn danger" data-del-ach="${a.id}">Delete</button>`:''}</div>`).join('')}</div></section>`
+ achievements(){return achievementsView()
  },
- streaks(){const habitStreaks=activeHabits().filter(h=>h.streakEnabled);return `<section class="page"><div class="page-head"><div><div class="eyebrow">CONSISTENCY</div><h2>Streaks</h2><p class="muted">Custom streaks below can be an overall "any completion" streak, a strict full-day streak, streaks scoped to a single category, and so on. Per-habit streaks (one per habit, with their own exempt weekdays/dates) are listed underneath - turn "Habit streak enabled" on for a habit to see it there.</p></div><button class="btn primary" data-new-streak>+ New streak</button></div><div class="grid two">${state.streaks.map(s=>streakCard(s)).join('')||'<div class="panel empty">No custom streaks defined yet.</div>'}</div><div class="page-head"><div><h3>Habit Streaks</h3><p class="muted">Managed per-habit; edit from here or from the Habits tab.</p></div><button class="btn" data-route2="habits">Manage habits</button></div><div class="grid two">${habitStreaks.map(habitStreakCard).join('')||'<div class="panel empty">No habits have streaks enabled.</div>'}</div></section>`},
- settings(){return `<section class="page"><div class="page-head"><div><div class="eyebrow">CONFIGURATION</div><h2>Settings</h2></div></div>${deviceSettingsPanels()}${feedbackPanel()}<div class="panel form-grid"><h3>Scoring & Weighting</h3><label class="full" style="display:flex;flex-direction:row;align-items:flex-start;gap:10px;font-weight:400;margin:0 0 6px"><input type="checkbox" id="set-dynamic-enabled" style="margin-top:3px;flex:none" ${state.settings.dynamicWeightingEnabled!==false?'checked':''}><span><b>Enable dynamic weighting</b> - turn this off to always score at plain base XP everywhere, ignoring every setting below.</span></label><fieldset id="weighting-subfields" style="display:contents;border:none;padding:0;margin:0" ${state.settings.dynamicWeightingEnabled===false?'disabled':''}><label>Weighting model<select id="set-weighting-model"><option value="ratio" ${state.settings.weightingModel!=='linear'?'selected':''}>Ratio-based (original)</option><option value="linear" ${state.settings.weightingModel==='linear'?'selected':''}>Balance-linear (new)</option></select></label><label>Maximum dynamic multiplier<input id="set-max" type="number" min="1" step="0.1" value="${state.settings.maxMultiplier}"></label><label>Weighting strength<select id="set-strength" ${state.settings.weightingModel==='linear'?'disabled':''}><option>Gentle</option><option ${state.settings.strength==='Moderate'?'selected':''}>Moderate</option><option ${state.settings.strength==='Strong'?'selected':''}>Strong</option></select></label><label>Linear sensitivity<input id="set-sensitivity" type="number" min="0" step="0.1" value="${state.settings.linearSensitivity}" ${state.settings.weightingModel==='linear'?'':'disabled'}></label><label>Weighting window (days)<input id="set-window" type="number" min="1" value="${state.settings.weightWindow}"></label><label>Minimum evidence completions<input id="set-evidence" type="number" min="0" value="${state.settings.minEvidence}"></label><label>Neglect threshold (missed completions)<input id="set-neglect" type="number" min="1" value="${state.settings.neglectThreshold}" ${state.settings.neglectThresholdLinked?'disabled':''}></label><label class="full" style="display:flex;flex-direction:row;align-items:flex-start;gap:10px;font-weight:400;margin:-4px 0 0"><input type="checkbox" id="set-neglect-linked" style="margin-top:3px;flex:none" ${state.settings.neglectThresholdLinked?'checked':''}><span>Use the same number as Minimum evidence completions</span></label><div class="notice full"><p style="margin-top:0"><b>Why dynamic weighting exists:</b> without it, the easiest way to raise your score would be to keep completing whichever habit you already do the most, even if that means a category you care about keeps falling further behind. Dynamic weighting corrects for that automatically, so a completion in a neglected category is worth a little more XP than the same completion in a category you're already over-investing in. Untick "Enable dynamic weighting" above at any time to switch this off everywhere and score at plain base XP instead.</p><p><b>Weighting model</b> chooses which formula turns "how far this category is from its target" into a multiplier. <b>Ratio-based</b> (the original model) compares target to activity as a ratio and sets a multiplier of (target ÷ activity)<sup>strength</sup> - it's scale-invariant, so a category at half its 4% target and one at half its 40% target get the same multiplier, and a category at 0% activity always saturates at the maximum multiplier regardless of how small its target is. <b>Balance-linear</b> instead moves the multiplier proportionally to the category's point-deviation from target (activity% − target%) - the same measure the Balance Score itself uses - so a bigger-target category that's badly neglected earns a bigger nudge than a small-target one in the same relative position, and nothing saturates purely from hitting 0% activity. "Weighting strength" (Gentle/Moderate/Strong = exponents 0.25/0.50/0.75) only applies to the ratio model; "Linear sensitivity" only applies to the balance-linear model - each is greyed out when its model isn't selected, so you can leave both configured and flip between models to compare them without losing either setup. Either way, "Maximum dynamic multiplier" above still clamps the result, and a category running below target gets a multiplier above 1× (a bonus) while one running above target gets a multiplier below 1× (a discount). Each completion's multiplier, the model that produced it and the target it was measured against are locked in permanently at the moment it's recorded, so past scores never change retroactively when you later edit settings, targets or switch models.</p><p><b>Minimum evidence completions</b> does two things, the same way under either model. First, it's a system-wide warm-up: with almost no completions logged anywhere yet, every category's multiplier stays neutral (1×), since there isn't enough data for the target-vs-activity comparison to mean much for anyone. Second, once there's enough data overall, it's a per-category requirement for a <i>discount</i> specifically - a category is only ever discounted once it has this many completions of its own in the window, never based on other categories' activity or too few of its own data points.</p><p style="margin-bottom:0"><b>Neglect threshold</b> controls the <i>bonus</i> side instead, and deliberately doesn't require a category's own completions - a neglected category's own completions are exactly what's missing, so requiring them first would mean it could never earn the encouragement it needs. Instead, a category with little or no completion evidence of its own ramps up proportionally toward its full bonus based on how many of its own scheduled occurrences have gone uncompleted in the window: 0 misses is neutral (1×), reaching this many misses earns the full computed bonus, and it scales smoothly in between - never an instant jump to the maximum multiplier. Tick "Use the same number as Minimum evidence completions" to keep one number for both, or untick it to tune them independently.</p></div></fieldset><button class="btn primary full" data-save-settings>Save settings</button></div>${penaltyModePanel()}<div class="panel"><h3>Category Balance</h3><label><input type="checkbox" id="auto-equal" ${state.settings.autoEqual?'checked':''}> Auto Equal Balance</label><p class="muted">When enabled, active categories share 100% equally. Otherwise category targets are normalised when saved.</p></div><div class="panel"><div class="panel-head"><h3>Holiday Mode</h3><button class="btn primary" data-new-holiday>+ Add holiday period</button></div><p class="muted">While any day falls inside a holiday period, it's treated as neutral everywhere scoring matters: no automatic non-completion penalties, no streak breaks, no dynamic weighting adjustment, and it's excluded from completion-percentage and Balance Score calculations. Habits still show up on those days and can optionally be completed for XP. Use the quick toggle on the Dashboard if you forgot to schedule one in advance.</p>${state.holidays.length?`<div class="mini-row-list">${state.holidays.slice().sort((a,b)=>b.start.localeCompare(a.start)).map(holidayRow).join('')}</div>`:'<div class="empty">No holiday periods yet.</div>'}</div><div class="panel form-grid"><h3>Overdue / Catch-Up</h3><label>Look-back window (days)<input id="set-catchup-window" type="number" min="1" value="${Math.max(1,Math.round(Number(state.settings.catchupWindowDays)||7))}"></label><label>Max shown per habit<input id="set-catchup-max" type="number" min="1" value="${Math.max(1,Math.round(Number(state.settings.catchupMaxPerHabit)||2))}"></label><p class="muted full" style="margin-bottom:0">Controls the "Overdue / catch-up" box on today's Day tab: how many days back it looks for missed, uncompleted habits, and how many of a single habit's misses it shows at once (always the most recent ones within that window). Dismissing an item there only hides it from this list going forward - it doesn't forgive it for streaks, penalties or scoring.</p><button class="btn primary full" data-save-catchup-settings>Save catch-up settings</button></div>${yearModePanel()}${dashboardCustomizationPanel()}<div class="panel"><h3>Data</h3><button class="btn" data-export>Export JSON</button> <button class="btn" data-import>Import JSON</button> <button class="btn danger" data-reset>Reset local data</button></div></section>`}
+ streaks(){return streaksView()},
+ settings(){return settingsView()}
 };
 function trend(range){const {start,end}=periodBounds(range,state.selectedDate);let keys=[];const weeklyStep=range==='year'||range==='last365';if(range==='day')keys=[start];else{for(let k=start;k<=end;k=addDays(k,weeklyStep?7:1)){keys.push(k);if(keys.length>60)break}}const vals=keys.map(k=>{const m=metrics(k,weeklyStep?addDays(k,6):k);let v=state.analytics.metric==='balance'?balanceScore(m.cs):state.analytics.metric==='completion'?m.strictCompletion:state.analytics.metric==='time'?m.actual:m.xp;return {label:weeklyStep?parseDate(k).toLocaleDateString('en-GB',{month:'short',day:'numeric'}):parseDate(k).toLocaleDateString('en-GB',{day:'numeric',month:'short'}),value:typeof v==='number'?Math.round(v*10)/10:0}});const max=Math.max(...vals.map(x=>x.value),1);return vals.map(x=>({...x,height:x.value/max*180}))}
 function categoryTimeRows(os,cs){return activeCategories().map(c=>{const p=os.filter(o=>o.habit.categoryId===c.id).reduce((n,o)=>n+Number(o.habit.duration||0),0),a=actualMinutes(cs.filter(x=>x.categoryId===c.id));return `<div class="cat-line"><div>${categoryBadge(c)} <span>${fmtM(p)} planned / ${fmtM(a)} actual</span></div>${progressBar(p?a/p*100:0)}</div>`}).join('')}
@@ -2530,7 +2867,8 @@ function validateConnect(url,key){
 
 // ---- Settings: profile, sync, install ----
 function fmtSyncedAt(){if(!lastSyncedAt)return '';const d=new Date(lastSyncedAt);return d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}
-function deviceSettingsPanels(){
+function syncPanel(){return deviceSettingsPanels(true)}
+function deviceSettingsPanels(syncOnly){
  const name=`<div class="panel form-grid"><h3>Profile</h3><label>Your name<input id="set-user-name" maxlength="40" autocomplete="given-name" value="${esc(state.settings.userName||'')}" placeholder="Shown in the Dashboard greeting"></label></div>`;
  const status=syncStatus.text?`<span class="sync-pill" data-kind="${esc(syncStatus.kind||'ok')}">${esc(syncStatus.text)}</span>`:'';
  let sync;
@@ -2543,7 +2881,7 @@ function deviceSettingsPanels(){
   sync=`<div class="panel"><div class="panel-head"><h3>Sync</h3><span class="sync-pill" data-kind="off">Off</span></div><p class="muted" style="margin-top:0">This device isn't syncing - your data is only stored here. Connect it to your Google Drive backup to keep all your devices in step.</p><div class="btn-row"><button class="btn primary" data-sync-connect>Connect</button></div></div>`;
  }
  const install=installAvailable()?`<div class="panel install-panel"><div><h3>Install the app</h3><p class="muted" style="margin:0">Add Habit Tracker to this device as an app: its own icon, full screen, starts instantly and works offline.</p></div><button class="btn primary" data-install-app>Install</button></div>`:'';
- return name+sync+install;
+ return syncOnly?sync:name+sync+install;
 }
 function syncConnectModal(prefill){
  const pre=prefill||{};
@@ -2727,6 +3065,7 @@ function bind(){
    const d=b.dataset;
    if(b.closest('#popover'))closePopover();
    try{
+    if(!onboarding&&v223Click(b,d))return;
     if(d.holTag!==undefined&&!onboarding){const hol=currentHoliday();if(hol)openPopover(b,hol.end?`Holiday mode · until ${shortDate(hol.end)}`:'Holiday mode is on',[{icon:'x',label:'End holiday mode',attr:'data-toggle-holiday'}]);return;}
     if(d.anRange&&!onboarding){state.analytics.range=d.anRange;render();return;}
     if(d.anMetric&&!onboarding){state.analytics.metric=d.anMetric;render();return;}
@@ -2754,7 +3093,7 @@ function bind(){
     if(onboarding)return;
     if(todoClick(d))return;
     if(d.route){state.route=d.route;state.selectedDate=todayKey();render();return;}
-    if(d.route2){state.route=d.route2;render();return;}
+    if(d.route2){if(d.route2==='settings'&&state.route!=='settings')settingsPage='';state.route=d.route2;render();return;}
     if(d.date){state.selectedDate=d.date;state.route='day';render();return;}
     if(d.month){let dt=parseDate(state.selectedDate);dt.setDate(1);dt.setMonth(dt.getMonth()+Number(d.month));const k=dateKey(dt),t=todayKey();state.selectedDate=k.slice(0,7)===t.slice(0,7)?t:k;render();return;}
     if(d.calUp!==undefined){calUpDays=calUpDays===3?7:3;render();return;}
@@ -2963,6 +3302,7 @@ function bind(){
   document.addEventListener('change',e=>{
    try{
     if(deviceChange(e))return;
+    if(!onboarding&&v223Change(e.target))return;
     if(e.target.matches('[data-todo-cat-name]')){const c=todoCat(e.target.dataset.todoCatName),v=e.target.value.trim();if(c&&v){c.name=v;save();render()}else if(c)e.target.value=c.name;return;}
     if(e.target.matches('[data-analytics="range"]')){state.analytics.range=e.target.value;render();return;}
     if(e.target.matches('[data-analytics="metric"]')){state.analytics.metric=e.target.value;render();return;}
@@ -3141,7 +3481,8 @@ function downloadJSON(){const blob=new Blob([JSON.stringify(state,null,2)],{type
 function importJSON(){const input=document.createElement('input');input.type='file';input.accept='.json,application/json';input.onchange=()=>{const f=input.files[0];if(!f)return;const r=new FileReader();r.onload=()=>{try{const x=JSON.parse(r.result);if(!x.categories||!x.habits||!x.completions)throw Error('Invalid Habit Tracker export.');x.version=VERSION;state=x;save();render()}catch(e){alert(e.message)}};r.readAsText(f)};input.click()}
 
 installModalDelegation();
-$('settingsBtn').onclick=()=>{state.route='settings';render()};
+$('settingsBtn').onclick=()=>{state.route='settings';settingsPage='';render()};
+$('calBtn').onclick=()=>{state.route='calendar';state.selectedDate=todayKey();render();scrollTo(0,0)};
 registerServiceWorker();
 consumeConnectLink();
 render();
